@@ -2965,9 +2965,16 @@ func (s *Service) downsamplePageStream(body io.ReadCloser, contentType string, m
 	if err != nil {
 		return PageStream{}, err
 	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return PageStream{Body: io.NopCloser(bytes.NewReader(data)), ContentType: contentType}, nil
+	}
+	if format == "jpeg" && validateImageDimensions(config.Width, config.Height, maxDecodedImagePixels) != nil {
+		preview, err := renderLargeJPEGPreview(context.Background(), data, config, maxWidth)
+		if err != nil {
+			return PageStream{}, err
+		}
+		return PageStream{Body: io.NopCloser(bytes.NewReader(preview)), ContentType: "image/jpeg"}, nil
 	}
 	srcWidth := config.Width
 	srcHeight := config.Height
@@ -3045,6 +3052,12 @@ func (s *Service) OpenCover(bookID int64) (PageStream, error) {
 	body, contentType, err := archive.OpenCover(book.FilePath)
 	if err != nil {
 		return PageStream{}, err
+	}
+	if contentType == "image/jpeg" {
+		info, err := archive.CoverInfo(book.FilePath)
+		if err == nil && needsLargeJPEGPreview(info.JPEGWidth, info.JPEGHeight) {
+			return s.downsamplePageStream(body, contentType, 1200)
+		}
 	}
 	return PageStream{Body: body, ContentType: contentType}, nil
 }

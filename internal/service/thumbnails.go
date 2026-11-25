@@ -168,7 +168,9 @@ func (s *Service) OpenBookThumbnail(bookID int64, size string) (ThumbnailStream,
 	if err != nil {
 		return ThumbnailStream{}, err
 	}
-	cacheKey, err := s.bookThumbnailCacheKey(book, size)
+	marker := bookThumbnailSourceCacheMarker(book)
+	isLargeCover := strings.HasPrefix(marker, largeJPEGThumbnailMarker)
+	cacheKey, err := s.bookThumbnailCacheKeyWithMarker(book, size, marker)
 	if err != nil {
 		return ThumbnailStream{}, err
 	}
@@ -198,7 +200,7 @@ func (s *Service) OpenBookThumbnail(bookID int64, size string) (ThumbnailStream,
 	} else {
 		s.queueThumbnailJob(jobInput)
 	}
-	if preferSourceThumbnailFallback(book) {
+	if book.Format != "pdf" && marker != "" && !isLargeCover {
 		if cover, err := s.openBookThumbnailSource(book); err == nil {
 			return ThumbnailStream{
 				Body:           cover.Body,
@@ -217,7 +219,7 @@ func (s *Service) OpenBookThumbnail(bookID int64, size string) (ThumbnailStream,
 			CachePath:     path,
 		}, nil
 	}
-	if book.Format != "pdf" {
+	if book.Format != "pdf" && !isLargeCover {
 		if cover, err := s.OpenCover(book.ID); err == nil {
 			return ThumbnailStream{
 				Body:           cover.Body,
@@ -494,13 +496,14 @@ func (s *Service) generateThumbnailJob(ctx context.Context, job domain.Thumbnail
 	data, err := readBoundedImage(imageStream.Body, maxThumbnailSourceBytes)
 	var img image.Image
 	if err == nil {
-		img, _, err = decodeBoundedImage(data, maxDecodedImagePixels)
+		img, err = decodeThumbnailSource(ctx, data)
 	}
 	if err != nil {
-		if book.Format == "pdf" {
-			return fmt.Errorf("decode pdf thumbnail source: %w", err)
+		decodeErr := fmt.Errorf("decode thumbnail source: %w", err)
+		if book.Format == "pdf" || strings.HasPrefix(bookThumbnailSourceCacheMarker(book), largeJPEGThumbnailMarker) {
+			return decodeErr
 		}
-		return s.writeGenericThumbnailJob(job, book, cachePath, fmt.Errorf("decode thumbnail source: %w", err))
+		return s.writeGenericThumbnailJob(job, book, cachePath, decodeErr)
 	}
 	resized := resizeImageToMaxWidth(cropImageToAspect(img, thumbnailTargetAspectRatio), thumbnailMaxWidth(job.Size))
 	return s.writeThumbnailImage(job.ID, cachePath, resized)
@@ -564,14 +567,11 @@ func (s *Service) openBookThumbnailSource(book domain.Book) (PageStream, error) 
 	return PageStream{Body: body, ContentType: contentType}, nil
 }
 
-func preferSourceThumbnailFallback(book domain.Book) bool {
-	if book.Format == "pdf" {
-		return false
-	}
-	return bookThumbnailSourceCacheMarker(book) != ""
+func (s *Service) bookThumbnailCacheKey(book domain.Book, size string) (string, error) {
+	return s.bookThumbnailCacheKeyWithMarker(book, size, bookThumbnailSourceCacheMarker(book))
 }
 
-func (s *Service) bookThumbnailCacheKey(book domain.Book, size string) (string, error) {
+func (s *Service) bookThumbnailCacheKeyWithMarker(book domain.Book, size string, marker string) (string, error) {
 	info, err := os.Stat(book.FilePath)
 	if err != nil {
 		return "", err
@@ -582,7 +582,7 @@ func (s *Service) bookThumbnailCacheKey(book domain.Book, size string) (string, 
 			source += "|" + revision
 		}
 	}
-	if marker := bookThumbnailSourceCacheMarker(book); marker != "" {
+	if marker != "" {
 		source += "|" + marker
 	}
 	sum := sha256.Sum256([]byte(source))
@@ -609,6 +609,9 @@ func bookThumbnailSourceCacheMarker(book domain.Book) string {
 	info, err := archive.CoverInfo(book.FilePath)
 	if err != nil || strings.TrimSpace(info.Name) == "" {
 		return ""
+	}
+	if needsLargeJPEGPreview(info.JPEGWidth, info.JPEGHeight) {
+		return largeJPEGThumbnailMarker + info.Name
 	}
 	ext := strings.ToLower(filepath.Ext(info.Name))
 	if info.Name == info.FirstName && ext != ".webp" {

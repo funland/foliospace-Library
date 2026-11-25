@@ -453,8 +453,12 @@ func TestAPIStreamsDownsampledComicPage(t *testing.T) {
 		t.Fatalf("book count = %d, want 1", len(books))
 	}
 	manifestBody := get(t, ts.URL+"/api/client/books/"+itoa(books[0].ID)+"/manifest")
-	if !strings.Contains(manifestBody, `"displayUrl":"/api/books/`+itoa(books[0].ID)+`/pages/0?maxWidth=1200"`) {
-		t.Fatalf("manifest response %q is missing safe display URL", manifestBody)
+	var manifest clientBookManifestResponse
+	if err := json.Unmarshal([]byte(manifestBody), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Pages) != 1 || manifest.Pages[0].DisplayURL != "/api/books/"+itoa(books[0].ID)+"/pages/0?maxWidth=1200&preview=2" {
+		t.Fatalf("manifest pages %+v are missing the versioned display URL", manifest.Pages)
 	}
 
 	resp, err := http.Get(ts.URL + "/api/books/" + itoa(books[0].ID) + "/pages/0?maxWidth=400")

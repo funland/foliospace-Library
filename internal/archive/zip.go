@@ -160,6 +160,8 @@ type CoverMetadata struct {
 	Name        string
 	FirstName   string
 	ContentType string
+	JPEGWidth   int
+	JPEGHeight  int
 }
 
 func CoverInfo(path string) (CoverMetadata, error) {
@@ -174,11 +176,21 @@ func CoverInfo(path string) (CoverMetadata, error) {
 		return CoverMetadata{}, fmt.Errorf("archive has no image pages")
 	}
 	cover := selectCoverFile(files)
-	return CoverMetadata{
+	info := CoverMetadata{
 		Name:        cover.Name,
 		FirstName:   files[0].Name,
 		ContentType: contentType(cover.Name),
-	}, nil
+	}
+	if info.ContentType == "image/jpeg" {
+		if body, err := cover.Open(); err == nil {
+			config, format, err := image.DecodeConfig(io.LimitReader(body, 1<<20))
+			_ = body.Close()
+			if err == nil && format == "jpeg" {
+				info.JPEGWidth, info.JPEGHeight = config.Width, config.Height
+			}
+		}
+	}
+	return info, nil
 }
 
 func OpenCover(path string) (io.ReadCloser, string, error) {

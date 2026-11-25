@@ -1606,7 +1606,7 @@ func (s *Server) clientBookManifest(bookID int64, profileID int64) (clientBookMa
 			Name:       page.Name,
 			PageKey:    page.PageKey,
 			URL:        pageURL,
-			DisplayURL: pageURL + "?maxWidth=1200",
+			DisplayURL: pageURL + "?maxWidth=1200&preview=2",
 		})
 	}
 	return out, nil
