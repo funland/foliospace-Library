@@ -25,6 +25,10 @@ import {
 } from "./webtoon-position";
 import { fullscreenImageFit } from "./reader-fit";
 import {
+  adjacentComicAnchor, comicDirectionalAction, comicDirectionPreferenceKey, comicPageIndexes,
+  comicReadingDirection, comicSpreadPreferenceKey, type ComicReadingDirection,
+} from "./comic-spread";
+import {
   normalizeReaderDevicePreferences,
   pagePathWithMaxWidth,
   readerDisplayMaxWidth,
@@ -190,6 +194,11 @@ export function App() {
   const [readerLoadState, setReaderLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [readerRetryKey, setReaderRetryKey] = useState(0);
   const [readerPageMode, setReaderPageMode] = useState<ReaderPageMode>(initialPreferences.readerPageMode);
+  const [comicSpreadShifted, setComicSpreadShifted] = useState(false);
+  const [comicDirection, setComicDirection] = useState<ComicReadingDirection>("ltr");
+  const hasPagedComicDirection = !!selectedBook && selectedBook.format !== "epub" && selectedBook.format !== "pdf"
+    && readerPageMode !== "webtoon";
+  const pagedComicDirection = hasPagedComicDirection ? comicDirection : "ltr";
   const [readerImageDisplayMode, setReaderImageDisplayMode] = useState<ReaderImageDisplayMode>(initialReaderDevicePreferences.imageDisplayMode);
   const [readerControlLayout, setReaderControlLayout] = useState<ReaderControlLayout>(initialReaderDevicePreferences.controlLayout);
   const [readerViewport, setReaderViewport] = useState({ width: 1200, height: 800 });
@@ -1752,6 +1761,13 @@ export function App() {
     if (intent !== readerOpenIntent.current) return;
     const session = sessions.start(book.id, getActiveProfileId());
     const isCurrentOpen = () => sessions.isCurrent(session) && intent === readerOpenIntent.current && getActiveProfileId() === session.profileId;
+    const isComic = book.format !== "epub" && book.format !== "pdf";
+    const spreadPreferenceKey = isComic ? comicSpreadPreferenceKey(session.profileId, book.id) : null;
+    setComicSpreadShifted(spreadPreferenceKey !== null && readLocalStorage(spreadPreferenceKey) === "1");
+    const directionPreferenceKey = isComic ? comicDirectionPreferenceKey(session.profileId, book.id) : null;
+    setComicDirection(comicReadingDirection(directionPreferenceKey ? readLocalStorage(directionPreferenceKey) : null));
+    // Do not interpret the other book's page list with this book's alignment.
+    if (isComic) setPages([]);
     setSelectedBook(book);
     setView("reader");
     setEpubManifest(null);
@@ -1777,7 +1793,7 @@ export function App() {
       if (!isCurrentOpen()) return;
       const nextPages = await api.pages(book.id);
       if (!isCurrentOpen()) return;
-      setPages(nextPages);
+      if (!isComic) setPages(nextPages);
       if (book.format === "epub") {
         const [manifestResult, progressResult] = await Promise.allSettled([api.epubManifest(book.id), api.readProgress(book.id)]);
         if (!isCurrentOpen()) return;
@@ -1802,6 +1818,8 @@ export function App() {
         if (!isCurrentOpen()) return;
         if (progressResult.status === "rejected") throw progressResult.reason;
         const progress = progressResult.value;
+        // Publish the comic pages and restored page anchor together.
+        if (isComic) setPages(nextPages);
         const candidateWebtoonPosition = book.format !== "pdf" && positionsResult.status === "fulfilled" ? positionsResult.value.positions.webtoon ?? null : null;
         const restoredWebtoonPosition = shouldRestoreWebtoonPosition(progress, candidateWebtoonPosition, readerPageMode) ? candidateWebtoonPosition : null;
         const restoredPage = book.format === "pdf" ? Math.max(0, progress.pageIndex) : Math.max(0, Math.min(progress.pageIndex, Math.max(0, nextPages.length - 1)));
@@ -1960,6 +1978,33 @@ export function App() {
     setPageIndex(clamped);
   }
 
+  function changeComicReadingDirection(value: string) {
+    const session = readerProgressSessions.current.current;
+    if (!hasPagedComicDirection || !selectedBook || readerTransition.current || !session?.ready
+        || session.bookId !== selectedBook.id || session.profileId !== getActiveProfileId()) return;
+    const direction = comicReadingDirection(value);
+    setComicDirection(direction);
+    const key = comicDirectionPreferenceKey(session.profileId, session.bookId);
+    if (key) writeLocalStorage(key, direction);
+  }
+
+  function toggleComicSpreadAlignment() {
+    const session = readerProgressSessions.current.current;
+    if (!selectedBook || selectedBook.format === "epub" || selectedBook.format === "pdf" ||
+        readerPageMode !== "double" || pages.length < 2 || readerTransition.current ||
+        displayedPageIndex !== pageIndex || !session?.ready || session.bookId !== selectedBook.id ||
+        session.profileId !== getActiveProfileId()) return;
+    const next = !comicSpreadShifted;
+    setComicSpreadShifted(next);
+    const key = comicSpreadPreferenceKey(session.profileId, session.bookId);
+    if (key) {
+      if (next) writeLocalStorage(key, "1");
+      else {
+        try { window.localStorage.removeItem(key); } catch { /* Best-effort, like other browser-only preferences. */ }
+      }
+    }
+  }
+
   function changeComicReaderPageMode(nextMode: ReaderPageMode) {
     if (readerPageMode === nextMode) return;
     if (nextMode === "webtoon" && selectedBook && selectedBook.format !== "epub" && selectedBook.format !== "pdf") {
@@ -2017,7 +2062,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedBook?.id, pageIndex, pages.length, readerRetryKey, readerPageMode, readerImageDisplayMode, readerViewport.width, readerViewport.height]);
+  }, [selectedBook?.id, pageIndex, pages.length, readerRetryKey, readerPageMode, comicSpreadShifted, readerImageDisplayMode, readerViewport.width, readerViewport.height]);
 
   useEffect(() => {
     if (!selectedBook || readerPageMode !== "webtoon" || selectedBook.format === "epub" || selectedBook.format === "pdf") return;
@@ -2063,15 +2108,14 @@ export function App() {
     if (view !== "reader" || !selectedBook) return;
 
     return bindReaderKeyboard(window, handleReaderKeyDown);
-  }, [view, selectedBook, pageIndex, pages.length, pdfPageCount, readerPageMode, readerFullscreen, epubPagePosition, epubPageCount]);
+  }, [view, selectedBook, pageIndex, pages.length, pdfPageCount, readerPageMode, comicSpreadShifted, pagedComicDirection, readerFullscreen, epubPagePosition, epubPageCount]);
 
   function handleReaderKeyDown(event: KeyboardEvent) {
     const action = readerKeyboardAction(event);
     if (!action) return;
     event.preventDefault();
-    if (action === "previous") goReaderPrevious();
-    if (action === "next") goReaderNext();
     if (action === "fullscreen") toggleReaderFullscreen();
+    else goReaderPhysical(action);
   }
 
   useEffect(() => {
@@ -2094,7 +2138,7 @@ export function App() {
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("touchend", onTouchEnd);
     };
-  }, [view, selectedBook, pageIndex, pages.length, pdfPageCount, readerPageMode, epubPagePosition, epubPageCount]);
+  }, [view, selectedBook, pageIndex, pages.length, pdfPageCount, readerPageMode, comicSpreadShifted, pagedComicDirection, epubPagePosition, epubPageCount]);
 
   function comicPageDisplayPath(bookID: number, page: Page | undefined, index: number) {
     const path = page?.displayUrl || page?.url || `/api/books/${bookID}/pages/${index}`;
@@ -2131,24 +2175,15 @@ export function App() {
   }
 
   function preloadVisiblePages(bookID: number, index: number, total: number, mode: ReaderPageMode) {
-    const visible = visiblePageIndexes(index, total, mode);
+    const visible = comicPageIndexes(index, total, mode, comicSpreadShifted);
     return Promise.all(visible.map((next) => preloadPage(bookID, next)));
   }
 
   function prefetchNeighborPages(bookID: number, index: number, total: number, mode: ReaderPageMode) {
-    const step = mode === "double" ? 2 : 1;
-    for (const next of [index + step, index - step]) {
-      if (next >= 0 && next < total) {
-        preloadVisiblePages(bookID, next, total, mode).catch(() => undefined);
-      }
+    for (const turn of [1, -1] as const) {
+      const next = adjacentComicAnchor(index, total, mode, comicSpreadShifted, turn);
+      if (next !== null) preloadVisiblePages(bookID, next, total, mode).catch(() => undefined);
     }
-  }
-
-  function visiblePageIndexes(index: number, total: number, mode: ReaderPageMode) {
-    if (total <= 0) return [];
-    if (mode === "webtoon") return [];
-    if (mode === "single") return [index];
-    return [index, index + 1].filter((next) => next >= 0 && next < total);
   }
 
   function readerStep() {
@@ -2174,6 +2209,11 @@ export function App() {
       scrollWebtoonByPage(-1);
       return;
     }
+    if (readerPageMode === "double" && selectedBook.format !== "pdf") {
+      const previousOrNextSpread = adjacentComicAnchor(pageIndex, pages.length, "double", comicSpreadShifted, -1);
+      if (previousOrNextSpread !== null) void setReaderPage(selectedBook, previousOrNextSpread);
+      return;
+    }
     setReaderPage(selectedBook, pageIndex - readerStep());
   }
 
@@ -2192,6 +2232,11 @@ export function App() {
     }
     if (readerPageMode === "webtoon" && selectedBook.format !== "pdf") {
       scrollWebtoonByPage(1);
+      return;
+    }
+    if (readerPageMode === "double" && selectedBook.format !== "pdf") {
+      const previousOrNextSpread = adjacentComicAnchor(pageIndex, pages.length, "double", comicSpreadShifted, 1);
+      if (previousOrNextSpread !== null) void setReaderPage(selectedBook, previousOrNextSpread);
       return;
     }
     setReaderPage(selectedBook, pageIndex + readerStep());
@@ -2390,6 +2435,11 @@ export function App() {
     swipeStart.current = { x, y };
   }
 
+  function goReaderPhysical(action: "previous" | "next") {
+    if (comicDirectionalAction(action, pagedComicDirection) === "previous") goReaderPrevious();
+    else goReaderNext();
+  }
+
   function finishReaderSwipe(x: number, y: number) {
     const start = swipeStart.current;
     swipeStart.current = null;
@@ -2399,11 +2449,7 @@ export function App() {
     const deltaY = y - start.y;
     if (Math.abs(deltaX) < 48 || Math.abs(deltaX) < Math.abs(deltaY) * 1.2) return;
 
-    if (deltaX < 0) {
-      goReaderNext();
-    } else {
-      goReaderPrevious();
-    }
+    goReaderPhysical(deltaX < 0 ? "next" : "previous");
   }
 
   function handleReaderMouseDown(event: MouseEvent<HTMLDivElement>) {
@@ -2485,6 +2531,10 @@ export function App() {
       : `${selectedBook.format}Reader`
     : "";
   const showReaderThumbControls = Boolean(selectedBook) && readerControlLayout !== "balanced" && !useWebtoonReader;
+  const showComicSpreadAlignment = Boolean(selectedBook && selectedBook.format !== "epub" && selectedBook.format !== "pdf" && readerPageMode === "double");
+  const visibleComicPages = comicPageIndexes(displayedPageIndex, pages.length, readerPageMode, comicSpreadShifted);
+  const leftTurnLabel = pagedComicDirection === "rtl" ? t.next : t.previous;
+  const rightTurnLabel = pagedComicDirection === "rtl" ? t.previous : t.next;
   const readerClassName = selectedBook
     ? `reader ${selectedBookReaderClass} controlLayout-${readerControlLayout}${selectedBook.format === "epub" ? ` epubTheme-${epubTheme}` : ""}${useWebtoonReader ? " webtoonMode" : ""}${readerFullscreen ? " immersiveMode" : ""}`
     : "reader";
@@ -3514,8 +3564,10 @@ export function App() {
                     <span>
                       {selectedBook.format === "epub"
                         ? epubChapterLabel(epubManifest, pageIndex) || t.epubChapter(pageIndex + 1)
-                        : <>{pageIndex + 1}{readerPageMode === "double" && pageIndex + 1 < readerTotalPages(selectedBook, pages.length, pdfPageCount)
-                          ? `-${pageIndex + 2}` : ""} / {Math.max(readerTotalPages(selectedBook, pages.length, pdfPageCount), 1)}</>}
+                        : showComicSpreadAlignment && visibleComicPages.length > 0
+                          ? <>{visibleComicPages.map((index) => index + 1).join("-")} / {pages.length}</>
+                          : <>{pageIndex + 1}{readerPageMode === "double" && pageIndex + 1 < readerTotalPages(selectedBook, pages.length, pdfPageCount)
+                            ? `-${pageIndex + 2}` : ""} / {Math.max(readerTotalPages(selectedBook, pages.length, pdfPageCount), 1)}</>}
                     </span>
                   </div>
                   <div className="readerToolbar" aria-label="Reader options">
@@ -3583,6 +3635,31 @@ export function App() {
                             {t.webtoon}
                           </button>
                         </div>
+                        {hasPagedComicDirection && (
+                          <select
+                            className="readerComicDirection"
+                            aria-label={t.comicDirection}
+                            title={t.comicDirection}
+                            value={comicDirection}
+                            disabled={readerTransition.current || !readerProgressSessions.current.current?.ready}
+                            onChange={(event) => changeComicReadingDirection(event.target.value)}
+                          >
+                            <option value="ltr">{t.comicDirectionLTR}</option>
+                            <option value="rtl">{t.comicDirectionRTL}</option>
+                          </select>
+                        )}
+                        {showComicSpreadAlignment && (
+                          <button
+                            type="button"
+                            className="readerSpreadAlignmentButton"
+                            aria-pressed={comicSpreadShifted}
+                            disabled={pages.length < 2 || displayedPageIndex !== pageIndex}
+                            title={t.comicSpreadAlignmentHint}
+                            onClick={toggleComicSpreadAlignment}
+                          >
+                            {t.comicSpreadAlignment}
+                          </button>
+                        )}
                         {selectedBook.format !== "pdf" && readerPageMode === "single" && (
                           <select
                             className="readerFitSelect"
@@ -3686,12 +3763,12 @@ export function App() {
                   onMouseDownCapture={handleReaderMouseDown}
                   onTouchStartCapture={handleReaderTouchStart}
                 >
-                  <button className="pageEdge previous" aria-label="Previous page" onClick={goReaderPrevious} />
-                  <button className="pageEdge next" aria-label="Next page" onClick={goReaderNext} />
+                  <button className="pageEdge previous" aria-label={leftTurnLabel} onClick={() => goReaderPhysical("previous")} />
+                  <button className="pageEdge next" aria-label={rightTurnLabel} onClick={() => goReaderPhysical("next")} />
                   {showReaderThumbControls && (
                     <div className={`readerThumbControls ${readerControlLayout}`} aria-label={t.controlLayout}>
-                      <button aria-label={t.previous} title={t.previous} onClick={goReaderPrevious}>‹</button>
-                      <button aria-label={t.next} title={t.next} onClick={goReaderNext}>›</button>
+                      <button aria-label={leftTurnLabel} title={leftTurnLabel} onClick={() => goReaderPhysical("previous")}>‹</button>
+                      <button aria-label={rightTurnLabel} title={rightTurnLabel} onClick={() => goReaderPhysical("next")}>›</button>
                     </div>
                   )}
                   {readerLoadState === "loading" && selectedBook.format !== "epub" && selectedBook.format !== "pdf" && pageIndex !== displayedPageIndex && (
@@ -3818,8 +3895,8 @@ export function App() {
                       })}
                     </div>
                   ) : (
-                    <div ref={pageSpreadRef} className="pageSpread" aria-live="polite">
-                      {visiblePageIndexes(displayedPageIndex, pages.length, readerPageMode).map((visibleIndex) => (
+                    <div ref={pageSpreadRef} className="pageSpread" data-reading-direction={pagedComicDirection} aria-live="polite">
+                      {visibleComicPages.map((visibleIndex) => (
                         <img
                           key={`${selectedBook.id}-${visibleIndex}`}
                           src={authenticatedResourcePath(comicPageDisplayPath(selectedBook.id, pages[visibleIndex], visibleIndex))}
@@ -5847,6 +5924,11 @@ const translations = {
     contents: "目录",
     single: "单页",
     double: "双页",
+    comicDirection: "阅读方向",
+    comicDirectionLTR: "从左往右",
+    comicDirectionRTL: "从右往左",
+    comicSpreadAlignment: "跨页对齐",
+    comicSpreadAlignmentHint: "将双页配对错开一页，当前页保持不变",
     webtoon: "条漫",
     displayMode: "图片显示模式",
     fitContain: "适应屏幕",
@@ -6115,6 +6197,11 @@ const translations = {
     contents: "目錄",
     single: "單頁",
     double: "雙頁",
+    comicDirection: "閱讀方向",
+    comicDirectionLTR: "從左往右",
+    comicDirectionRTL: "從右往左",
+    comicSpreadAlignment: "跨頁對齊",
+    comicSpreadAlignmentHint: "將雙頁配對錯開一頁，保留目前頁面",
     webtoon: "條漫",
     displayMode: "圖片顯示模式",
     fitContain: "適應螢幕",
@@ -6383,6 +6470,11 @@ const translations = {
     contents: "Contents",
     single: "Single",
     double: "Double",
+    comicDirection: "Reading direction",
+    comicDirectionLTR: "Left to right",
+    comicDirectionRTL: "Right to left",
+    comicSpreadAlignment: "Align spreads",
+    comicSpreadAlignmentHint: "Shift the spread pairing by one page while keeping the current page",
     webtoon: "Webtoon",
     displayMode: "Image display mode",
     fitContain: "Fit screen",
@@ -6651,6 +6743,11 @@ const translations = {
     contents: "目次",
     single: "単ページ",
     double: "見開き",
+    comicDirection: "読む方向",
+    comicDirectionLTR: "左から右",
+    comicDirectionRTL: "右から左",
+    comicSpreadAlignment: "見開き位置を調整",
+    comicSpreadAlignmentHint: "見開きの組み合わせを1ページずらし、表示中のページはそのままにします",
     webtoon: "縦スクロール",
     displayMode: "画像表示モード",
     fitContain: "画面に合わせる",
@@ -6919,6 +7016,11 @@ const translations = {
     contents: "목차",
     single: "한 페이지",
     double: "두 페이지",
+    comicDirection: "읽기 방향",
+    comicDirectionLTR: "왼쪽에서 오른쪽",
+    comicDirectionRTL: "오른쪽에서 왼쪽",
+    comicSpreadAlignment: "펼침면 맞춤",
+    comicSpreadAlignmentHint: "현재 페이지는 유지하고 두 페이지의 짝을 한 페이지씩 옮깁니다",
     webtoon: "웹툰",
     displayMode: "이미지 표시 모드",
     fitContain: "화면 맞춤",

@@ -2315,6 +2315,18 @@ button.danger:hover {
   gap: 8px;
 }
 
+.readerToolbar .readerSpreadAlignmentButton[aria-pressed="true"] {
+  border-color: #1f2a2e;
+  background: #1f2a2e;
+  color: #ffffff;
+}
+
+.reader:fullscreen .readerToolbar .readerSpreadAlignmentButton[aria-pressed="true"] {
+  border-color: #edf4f6;
+  background: #edf4f6;
+  color: #14191b;
+}
+
 .readerToolbar select {
   min-height: 34px;
   border: 1px solid #ccd4d8;
@@ -2577,6 +2589,10 @@ button.danger:hover {
   max-width: calc((100% - clamp(8px, 1.4vw, 20px)) / 2);
 }
 
+.pageStage.double .pageSpread img:only-child {
+  max-width: 100%;
+}
+
 /* In paged Fit screen, give each image a definite slot. Contain preserves the
    entire page; the source resolution affects sharpness, not its display size. */
 .reader.immersiveMode .pageStage.single.fit-contain .pageSpread,
@@ -2610,6 +2626,22 @@ button.danger:hover {
 
 .reader.immersiveMode .pageStage.double .pageSpread img:only-child {
   grid-area: 1 / 1 / -1 / -1;
+}
+
+/* Keep DOM, progress and narrow stacked spreads in logical reading order.
+   Swap only the two visual slots when they are actually side by side. */
+@media (width > 760px) {
+  .pageStage.double .pageSpread[data-reading-direction="rtl"] img:last-child:not(:only-child) {
+    order: -1;
+  }
+
+  .reader.immersiveMode .pageStage.double .pageSpread[data-reading-direction="rtl"] img:first-child:not(:only-child) {
+    object-position: left center;
+  }
+
+  .reader.immersiveMode .pageStage.double .pageSpread[data-reading-direction="rtl"] img:last-child:not(:only-child) {
+    object-position: right center;
+  }
 }
 
 .webtoonReader {
