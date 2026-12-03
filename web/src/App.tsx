@@ -1,5 +1,5 @@
 import { bookFileIssueLabel, bookFileIssueReason, bookHealthCopy } from "./book-health";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComicBrowser, ComicTitleRules } from "./ComicBrowser";
 import { VideoLibrary } from "./VideoLibrary";
 import { VideoPoster } from "./VideoPoster";
@@ -4531,6 +4531,7 @@ function BookCover({ book, locale, largeCover = false }: { book: Book; locale: s
         thumbnailStatus={book.thumbnailStatus || "pending"}
         alt=""
         loading="lazy"
+        revealOnLoad
       />
       <SourceCoverOverlay sourceCoverUrl={largeCover ? book.coverUrl || `/api/books/${book.id}/cover` : undefined} />
       {book.fileErrorCode && <span className="bookHealthBadge" title={bookFileIssueReason(book.fileErrorCode, locale)}>{bookFileIssueLabel(book.fileErrorCode, locale)}</span>}
@@ -4570,15 +4571,19 @@ function ThumbnailImage({
   alt,
   loading,
   onError,
+  revealOnLoad = false,
 }: {
   src: string;
   thumbnailStatus?: string;
   alt: string;
   loading?: "eager" | "lazy";
   onError?: () => void;
+  revealOnLoad?: boolean;
 }) {
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [fallbackVisible, setFallbackVisible] = useState(false);
+  const coverImage = useRef<HTMLImageElement>(null);
+  const [coverReveal, setCoverReveal] = useState<"loading" | "immediate" | "fade">("loading");
 
   useEffect(() => {
     setRefreshNonce(0);
@@ -4629,13 +4634,25 @@ function ThumbnailImage({
   }, [fallbackVisible, src, thumbnailStatus]);
 
   const resolvedSrc = refreshNonce > 0 ? withThumbnailRefreshParam(src, refreshNonce) : src;
+  const imageSrc = fallbackVisible ? thumbnailFallbackImage : authenticatedResourcePath(resolvedSrc);
+  const revealCover = revealOnLoad && !fallbackVisible;
+
+  useLayoutEffect(() => {
+    if (!revealCover) return;
+    const image = coverImage.current;
+    // An image already available at commit can be visible on the first paint.
+    setCoverReveal(image?.complete && image.naturalWidth > 0 ? "immediate" : "loading");
+  }, [imageSrc, revealCover]);
 
   return (
     <img
-      src={fallbackVisible ? thumbnailFallbackImage : authenticatedResourcePath(resolvedSrc)}
+      ref={revealCover ? coverImage : undefined}
+      src={imageSrc}
       alt={alt}
       loading={loading}
       data-thumbnail-status={fallbackVisible ? "fallback" : thumbnailStatus || "pending"}
+      data-cover-reveal={revealCover ? coverReveal : undefined}
+      onLoad={revealCover ? () => setCoverReveal((value) => value === "immediate" ? value : "fade") : undefined}
       onError={() => {
         if (!fallbackVisible) {
           setFallbackVisible(true);
