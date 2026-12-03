@@ -8,7 +8,11 @@ FolioSpace Library 是串联 **FolioSpace Reader、FolioLume Player、SpatialEMU
 
 **欢迎其他客户端接入。** 你可以用 [Client API v1](docs/api/client-v1.md#external-client-quick-start) 开发阅读器、目录浏览器、游戏前端或媒体客户端。已有接口保持稳定兼容，新增字段按能力发现处理；具体互通仍需验证实际客户端与媒体。
 
-当前版本：[Library 1.12.2](https://github.com/funland/foliospace-Library/releases/tag/v1.12.2)，独立 MCP 版本为 **1.04**。完整开发说明、环境配置与历史版本记录见 [英文 README](README.md)。
+当前版本：[Library 1.12.3](https://github.com/funland/foliospace-Library/releases/tag/v1.12.3)，独立 MCP 版本为 **1.04**。完整开发说明、环境配置与历史版本记录见 [英文 README](README.md)。
+
+## 1.12.3 书籍封面加载优化
+
+封面加载时，书名和卡片位置保持稳定。每张封面就绪后独立淡入，缓存命中可直接显示，并跟随浏览器的减少动态效果设置。[1.12.3 发布说明](docs/releases/1.12.3.md)
 
 ## 1.12.2 漫画阅读方向与高分辨率预览
 

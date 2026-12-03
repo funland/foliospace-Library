@@ -8,9 +8,13 @@ Reader, Player, and SpatialEMU provide the reading, viewing, and retro gaming ex
 
 **Other clients are welcome.** Build your own reader, catalog browser, game frontend, or media client using the [stable Client API v1](docs/api/client-v1.md#external-client-quick-start). Keep feature discovery and compatibility checks in your client; Library is a shared content service, not a full Plex, Jellyfin, or Immich replacement.
 
-Current release: [`1.12.2`](https://github.com/funland/foliospace-Library/releases/tag/v1.12.2), with standalone MCP `1.04`.
+Current release: [`1.12.3`](https://github.com/funland/foliospace-Library/releases/tag/v1.12.3), with standalone MCP `1.04`.
 
-## What's new in 1.12.2 — Comic reading and high-resolution previews
+## What's new in 1.12.3 — Book cover loading
+
+Book titles and cover frames stay in place while images load. Each cover appears as it becomes available, with a short fade that follows the browser's reduced-motion preference. [1.12.3 release notes](docs/releases/1.12.3.md)
+
+## Release 1.12.2 — Comic reading and high-resolution previews
 
 Set the reading direction and adjust page pairing in the web comic reader. Supported oversized JPEG covers and pages in CBZ archives get smaller previews without changing the originals. [1.12.2 release notes](docs/releases/1.12.2.md)
 
@@ -657,7 +661,7 @@ an access key and lets you choose a container path such as `/library`, `/books`,
 The default deployment currently pins this image:
 
 ```bash
-docker pull funland/foliospace-library:1.12.2
+docker pull funland/foliospace-library:1.12.3
 ```
 
 To upgrade later, change `FOLIOSPACE_IMAGE` in `.env`, then run:
@@ -699,7 +703,7 @@ docker run -p 8080:8080 \
   -v /volume2/GameROMS:/games:ro \
   -v /volume2/MovieCollection/Movies:/videos:ro \
   -e FOLIOSPACE_DIRECTORY_ROOTS=/library,/books,/games,/videos \
-  funland/foliospace-library:1.12.2
+  funland/foliospace-library:1.12.3
 ```
 
 If a directory is missing from the setup page, add its Docker volume mapping
@@ -721,11 +725,11 @@ Docker Hub releases are built by GitHub Actions from Git tags. Configure these r
 Then create and push a version tag:
 
 ```bash
-git tag v1.12.2
-git push github v1.12.2
+git tag v1.12.3
+git push github v1.12.3
 ```
 
-The workflow builds `linux/amd64` and `linux/arm64` images, then pushes `funland/foliospace-library:1.12.2` and `funland/foliospace-library:latest`.
+The workflow builds `linux/amd64` and `linux/arm64` images, then pushes `funland/foliospace-library:1.12.3` and `funland/foliospace-library:latest`.
 
 ## Current MVP Support
 
