@@ -1554,6 +1554,13 @@ func (s *Service) openSwitchGameFile(game domain.GameAsset, position int) (PageS
 		file.FilePath != game.FilePath || file.Size != game.Size || !file.MTime.Equal(game.MTime) {
 		return PageStream{}, domain.GameFile{}, fmt.Errorf("Nintendo Switch file requires a valid catalogue scan")
 	}
+	before, err := os.Lstat(file.FilePath)
+	if err != nil {
+		return PageStream{}, domain.GameFile{}, err
+	}
+	if !before.Mode().IsRegular() || before.Size() != file.Size || !before.ModTime().Equal(file.MTime) {
+		return PageStream{}, domain.GameFile{}, fmt.Errorf("Nintendo Switch file changed after its catalogue scan")
+	}
 	body, err := os.Open(file.FilePath)
 	if err != nil {
 		return PageStream{}, domain.GameFile{}, err
@@ -1563,7 +1570,7 @@ func (s *Service) openSwitchGameFile(game domain.GameAsset, position int) (PageS
 		body.Close()
 		return PageStream{}, domain.GameFile{}, err
 	}
-	if !info.Mode().IsRegular() || info.Size() != file.Size || !info.ModTime().Equal(file.MTime) {
+	if !os.SameFile(before, info) || info.Size() != file.Size || !info.ModTime().Equal(file.MTime) {
 		body.Close()
 		return PageStream{}, domain.GameFile{}, fmt.Errorf("Nintendo Switch file changed after its catalogue scan")
 	}

@@ -36,6 +36,13 @@ func TestSwitchCatalogScanHTTP(t *testing.T) {
 		binary.LittleEndian.PutUint32(nro[0x24+segment*8:], 0x1000)
 	}
 
+	assets := make([]byte, 0x38+4)
+	copy(assets, "ASET")
+	binary.LittleEndian.PutUint64(assets[8:], 0x38)
+	binary.LittleEndian.PutUint64(assets[16:], 4)
+	copy(assets[0x38:], "demo")
+	nro = append(nro, assets...)
+
 	type gameFixture struct {
 		path   string
 		data   []byte
@@ -49,6 +56,7 @@ func TestSwitchCatalogScanHTTP(t *testing.T) {
 		{"Switch/DLC/Fixture [DLC].nsp", nsp, "nsp"},
 		{"Switch/truncated.xci", xci[:0x200], ""},
 		{"Switch/TruncatedFirstPart.nsp", nsp[:len(nsp)-1], ""},
+		{"Switch/TruncatedAssets.nro", nro[:len(nro)-1], ""},
 		{"Switch/Split.xci.00", xci[:0x200], ""},
 		{"Switch/Split.xci.01", xci[0x200:], ""},
 		{"Switch/Compression.nsz", nsp, ""},
@@ -110,7 +118,7 @@ func TestSwitchCatalogScanHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !finished.FinishedAt.IsZero() && (finished.Status != "completed" || finished.ErrorCount != 2) {
+			if !finished.FinishedAt.IsZero() && (finished.Status != "completed" || finished.ErrorCount != 3) {
 				t.Fatalf("scan failed: %+v", finished)
 			}
 			return finished.Status == "completed"
@@ -215,6 +223,33 @@ func TestSwitchCatalogScanHTTP(t *testing.T) {
 	if len(firstIDs) != len(wantSwitch) || !maps.Equal(firstIDs, secondIDs) {
 		t.Fatalf("Switch rescan changed catalog identity: first scan %v, second scan %v", firstIDs, secondIDs)
 	}
+
+	t.Run("SourceReplacedBySymlink", func(t *testing.T) {
+		source := filepath.Join(root, "Switch", "Fixture.NSP")
+		replacement := filepath.Join(t.TempDir(), "replacement.nsp")
+		if err := os.Rename(source, replacement); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(replacement, source); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		for _, tail := range []string{"file", "files/0"} {
+			url := fmt.Sprintf("%s/api/client/games/%d/%s", server.URL, firstIDs["Fixture.NSP"], tail)
+			req, err := http.NewRequest(http.MethodGet, url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			response, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode < 400 {
+				t.Fatalf("%s transferred a replaced source through a symlink, HTTP %d", tail, response.StatusCode)
+			}
+		}
+	})
 }
 
 // switchCatalogContainerFixture builds one unencrypted directory entry with synthetic data.

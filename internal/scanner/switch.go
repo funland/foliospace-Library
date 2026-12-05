@@ -102,14 +102,56 @@ func hasSwitchFileStructure(source io.ReaderAt, size uint64, ext string) bool {
 		return offset >= 0x140 && headerSize > 0 &&
 			hasSwitchPartition(source, size, offset, headerSize, "HFS0", 0x40)
 	case ".nro":
-		if _, err := source.ReadAt(header[:], 0); err != nil || string(header[0x10:0x14]) != "NRO0" {
-			return false
-		}
-		imageSize := uint64(binary.LittleEndian.Uint32(header[0x18:0x1c]))
-		return imageSize >= 0x80 && imageSize <= size
+		return hasSwitchNRO(source, size)
 	default:
 		return false
 	}
+}
+
+func hasSwitchNRO(source io.ReaderAt, size uint64) bool {
+	var header [0x80]byte
+	if _, err := source.ReadAt(header[:], 0); err != nil || string(header[0x10:0x14]) != "NRO0" {
+		return false
+	}
+	imageSize := uint64(binary.LittleEndian.Uint32(header[0x18:0x1c]))
+	if imageSize < uint64(len(header)) || imageSize > size {
+		return false
+	}
+	// The text segment includes the NRO header. rodata and data follow it.
+	if binary.LittleEndian.Uint32(header[0x20:0x24]) != 0 ||
+		binary.LittleEndian.Uint32(header[0x24:0x28]) < uint32(len(header)) {
+		return false
+	}
+	var previousEnd uint64
+	for field := 0x20; field < 0x38; field += 8 {
+		offset := uint64(binary.LittleEndian.Uint32(header[field : field+4]))
+		length := uint64(binary.LittleEndian.Uint32(header[field+4 : field+8]))
+		if offset < previousEnd || offset > imageSize || length > imageSize-offset {
+			return false
+		}
+		previousEnd = offset + length
+	}
+	if imageSize == size {
+		return true
+	}
+
+	// Optional icon, NACP and RomFS locations are relative to the ASET header.
+	var assets [0x38]byte
+	assetSize := size - imageSize
+	if assetSize < uint64(len(assets)) {
+		return false
+	}
+	if _, err := source.ReadAt(assets[:], int64(imageSize)); err != nil || string(assets[:4]) != "ASET" {
+		return false
+	}
+	for field := 8; field < len(assets); field += 16 {
+		offset := binary.LittleEndian.Uint64(assets[field : field+8])
+		length := binary.LittleEndian.Uint64(assets[field+8 : field+16])
+		if length > 0 && (offset < uint64(len(assets)) || offset > assetSize || length > assetSize-offset) {
+			return false
+		}
+	}
+	return true
 }
 
 func hasSwitchPartition(source io.ReaderAt, size, start, declaredHeaderSize uint64, magic string, entrySize uint64) bool {
