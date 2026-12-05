@@ -1366,7 +1366,7 @@ func classifyFileKind(library domain.Library, path string, ext string) string {
 		return ""
 	}
 	if library.AssetType == "game" {
-		if relPath, err := filepath.Rel(library.RootPath, path); err == nil && hasSwitchPathContext(library, relPath) {
+		if relPath, err := filepath.Rel(library.RootPath, path); err == nil && hasSwitchPathContext(library, filepath.Dir(relPath)) {
 			if launchcatalog.IsSwitchPackageFormat(ext) {
 				return "game"
 			}

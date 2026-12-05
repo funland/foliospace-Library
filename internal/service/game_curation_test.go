@@ -1,7 +1,9 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"foliospace-reader/internal/db"
 	"foliospace-reader/internal/domain"
+	"foliospace-reader/internal/scanner"
 	"foliospace-reader/internal/store"
 )
 
@@ -71,6 +74,64 @@ func TestScanShouldTriggerCatalogAnalysisOnlyForDirectories(t *testing.T) {
 				t.Fatalf("scanShouldTriggerCatalogAnalysis(%q) = %v, want %v", test.target, got, test.want)
 			}
 		})
+	}
+}
+
+func TestSwitchScanCompletionLeavesUnrelatedWorkAlone(t *testing.T) {
+	root := t.TempDir()
+	configDir := t.TempDir()
+	conn, err := db.Open(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	st := store.New(conn)
+	bookRoot := filepath.Join(root, "Books")
+	bookLibrary, err := st.CreateLibraryWithType("Books", bookRoot, "book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bookPath := filepath.Join(bookRoot, "missing.epub")
+	if _, err := st.UpsertBasicBookFile(bookLibrary.ID, "Series", bookRoot, "Missing", "epub", bookPath, "missing.epub", 0, time.Now(), ".epub"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithConfig(st, configDir)
+	if processed, err := svc.processNextContentHash(); err != nil || !processed {
+		t.Fatalf("missing file hash = processed %v, err %v", processed, err)
+	}
+	settings := svc.GameCatalogSettings()
+	settings.AutoAnalyzeAfterScan = true
+	if err := svc.SaveGameCatalogSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+
+	gameRoot := filepath.Join(root, "GameRoms")
+	switchDir := filepath.Join(gameRoot, "SwItCh")
+	if err := os.MkdirAll(switchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	packagePath := filepath.Join(gameRoot, "Package.NSP")
+	if err := os.WriteFile(packagePath, []byte("package"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherDir := filepath.Join(gameRoot, "Other.nsp")
+	if err := os.Mkdir(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	library := domain.Library{RootPath: gameRoot, AssetType: "game"}
+	for _, target := range []string{gameRoot, otherDir} {
+		if scanner.IsSwitchCatalogScanTarget(library, target) {
+			t.Fatalf("ordinary scan target %q was classified as Switch only", target)
+		}
+	}
+	for _, target := range []string{switchDir, packagePath} {
+		svc.handleCompletedScan(library, domain.ScanJob{TargetPath: target})
+		if processed, err := svc.processNextContentHash(); err != nil || processed {
+			t.Fatalf("Switch scan retried an unrelated hash: processed %v, err %v", processed, err)
+		}
+		if _, err := st.Setting(gameCatalogTaskSetting); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("Switch scan scheduled game analysis: setting err %v", err)
+		}
 	}
 }
 

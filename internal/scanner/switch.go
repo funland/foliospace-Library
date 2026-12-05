@@ -16,8 +16,29 @@ import (
 
 const switchPlatformLabel = "Nintendo Switch"
 
-func hasSwitchPathContext(library domain.Library, relPath string) bool {
-	for _, value := range []string{library.RootPath, library.Name, filepath.Dir(relPath)} {
+// IsSwitchCatalogScanTarget identifies a scan limited to Switch content,
+// which has no launch analysis or content hash retry work to schedule.
+func IsSwitchCatalogScanTarget(library domain.Library, target string) bool {
+	if library.AssetType != "game" || !filepath.IsAbs(target) {
+		return false
+	}
+	target = filepath.Clean(target)
+	relPath, err := filepath.Rel(library.RootPath, target)
+	if err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return false
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		return false
+	}
+	if info.IsDir() {
+		return hasSwitchPathContext(library, relPath)
+	}
+	return info.Mode().IsRegular() && launchcatalog.IsSwitchPackageFormat(filepath.Ext(target))
+}
+
+func hasSwitchPathContext(library domain.Library, directory string) bool {
+	for _, value := range []string{library.RootPath, library.Name, directory} {
 		for _, folder := range strings.Split(filepath.ToSlash(value), "/") {
 			switch strings.ToLower(strings.TrimSpace(folder)) {
 			case "switch", "nintendo switch", "nintendo-switch", "nintendoswitch":

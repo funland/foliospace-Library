@@ -16,6 +16,7 @@ import (
 
 	"foliospace-reader/internal/domain"
 	"foliospace-reader/internal/launchcatalog"
+	"foliospace-reader/internal/scanner"
 )
 
 const defaultMAMEPlatforms = "arcade,mame,model2,cps,cps1,cps2,cps3,neogeo"
@@ -257,6 +258,9 @@ func gameCurationIssue(game domain.GameAsset, readyProfiles int, policies []doma
 }
 
 func (s *Service) handleCompletedScan(library domain.Library, job domain.ScanJob) {
+	if scanner.IsSwitchCatalogScanTarget(library, job.TargetPath) {
+		return
+	}
 	// A completed scan is also a safe retry point for files that failed hashing
 	// earlier because a mount or permission was temporarily unavailable.
 	_ = s.store.RetryFailedContentHashes()
