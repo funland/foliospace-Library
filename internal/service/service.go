@@ -33,6 +33,7 @@ import (
 
 	"foliospace-reader/internal/archive"
 	"foliospace-reader/internal/domain"
+	"foliospace-reader/internal/launchcatalog"
 	"foliospace-reader/internal/scanner"
 	"foliospace-reader/internal/store"
 )
@@ -1430,6 +1431,10 @@ func (s *Service) OpenGameFile(id int64) (PageStream, error) {
 	if game.FilePath == "" {
 		return PageStream{}, fmt.Errorf("game has no indexed file")
 	}
+	if launchcatalog.IsSwitchCatalogContent(game) {
+		stream, _, err := s.openSwitchGameFile(game, 0)
+		return stream, err
+	}
 	if game.Format == "m3u" {
 		files, err := s.store.GameFiles(id)
 		if err != nil {
@@ -1527,6 +1532,9 @@ func (s *Service) GameFiles(id int64) ([]domain.GameFile, error) {
 		}
 		return files, nil
 	}
+	if launchcatalog.IsSwitchCatalogContent(game) {
+		return nil, nil
+	}
 	info, err := os.Stat(game.FilePath)
 	if err != nil {
 		return nil, err
@@ -1537,6 +1545,31 @@ func (s *Service) GameFiles(id int64) ([]domain.GameFile, error) {
 	}}, nil
 }
 
+func (s *Service) openSwitchGameFile(game domain.GameAsset, position int) (PageStream, domain.GameFile, error) {
+	file, err := s.store.GameFileByPosition(game.ID, position)
+	if err != nil {
+		return PageStream{}, domain.GameFile{}, err
+	}
+	if !launchcatalog.IsSwitchPackageFormat(game.Format) || position != 0 || file.Role != "package" ||
+		file.FilePath != game.FilePath || file.Size != game.Size || !file.MTime.Equal(game.MTime) {
+		return PageStream{}, domain.GameFile{}, fmt.Errorf("Nintendo Switch file requires a valid catalogue scan")
+	}
+	body, err := os.Open(file.FilePath)
+	if err != nil {
+		return PageStream{}, domain.GameFile{}, err
+	}
+	info, err := body.Stat()
+	if err != nil {
+		body.Close()
+		return PageStream{}, domain.GameFile{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != file.Size || !info.ModTime().Equal(file.MTime) {
+		body.Close()
+		return PageStream{}, domain.GameFile{}, fmt.Errorf("Nintendo Switch file changed after its catalogue scan")
+	}
+	return PageStream{Body: body, ContentType: "application/octet-stream"}, file, nil
+}
+
 func (s *Service) DOSLaunch(id int64) (domain.DOSLaunch, error) {
 	return s.store.DOSLaunch(id)
 }
@@ -1545,6 +1578,9 @@ func (s *Service) OpenGameFilePart(id int64, position int) (PageStream, domain.G
 	game, err := s.store.GameByID(id)
 	if err != nil {
 		return PageStream{}, domain.GameFile{}, err
+	}
+	if launchcatalog.IsSwitchCatalogContent(game) {
+		return s.openSwitchGameFile(game, position)
 	}
 	file, err := s.store.GameFileByPosition(id, position)
 	if errors.Is(err, sql.ErrNoRows) && position == 0 {

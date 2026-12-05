@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"foliospace-reader/internal/domain"
+	"foliospace-reader/internal/launchcatalog"
 )
 
 const CIAInstallCapabilityV1 = "cia-install-v1"
@@ -14,6 +15,12 @@ const CIAInstallCapabilityV1 = "cia-install-v1"
 func IsCIAInstallContent(game domain.GameAsset) bool {
 	return strings.EqualFold(strings.TrimSpace(game.Platform), "3ds") &&
 		strings.EqualFold(strings.TrimSpace(game.Format), "cia")
+}
+
+func switchContentActionError(game domain.GameAsset) *GameLaunchResolveError {
+	return launchResolveError("content-mode-unsupported",
+		"Nintendo Switch files are available for cataloguing and download only.",
+		map[string]any{"gameId": game.ID})
 }
 
 func ValidateGameContentActionRequest(req domain.GameContentActionRequest) error {
@@ -44,6 +51,9 @@ func (s *Service) ResolveGameContentInstall(gameID int64, req domain.GameContent
 	game, err := s.store.GameByID(gameID)
 	if err != nil {
 		return domain.GameContentActionResolution{}, err
+	}
+	if launchcatalog.IsSwitchCatalogContent(game) {
+		return domain.GameContentActionResolution{}, switchContentActionError(game)
 	}
 	if !IsCIAInstallContent(game) {
 		return domain.GameContentActionResolution{}, launchResolveError(

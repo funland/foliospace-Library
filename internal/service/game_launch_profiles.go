@@ -372,6 +372,9 @@ func (s *Service) ResolveGameLaunchProfile(gameID int64, req domain.GameLaunchRe
 	if err != nil {
 		return domain.GameLaunchResolution{}, err
 	}
+	if launchcatalog.IsSwitchCatalogContent(game) {
+		return domain.GameLaunchResolution{}, switchContentActionError(game)
+	}
 	if IsCIAInstallContent(game) {
 		return domain.GameLaunchResolution{}, launchResolveError(
 			"content-mode-unsupported",
@@ -519,6 +522,9 @@ func (s *Service) LegacyGameLaunchDependencies(gameID int64) ([]domain.GameLaunc
 	game, err := s.store.GameByID(gameID)
 	if err != nil {
 		return nil, err
+	}
+	if launchcatalog.IsSwitchCatalogContent(game) {
+		return nil, nil
 	}
 	profiles, err := s.store.GameLaunchProfiles(gameID)
 	if err != nil {

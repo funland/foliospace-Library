@@ -5178,6 +5178,8 @@ function platformSortRank(platform: string) {
       return 40;
     case "gba":
       return 50;
+    case "switch":
+      return 58;
     case "md":
     case "genesis":
     case "mega-drive":
@@ -5224,6 +5226,8 @@ function platformSortRank(platform: string) {
 
 function gamePlatformLabel(game: GameAsset) {
   switch ((game.platform || "").toLowerCase()) {
+    case "switch":
+      return "Nintendo Switch";
     case "md":
       return "MEGA DRIVE";
     case "virtualboy":
@@ -7461,6 +7465,9 @@ function privateShelfMeta(book: Book, t: Translation, includeCreator = true) {
 }
 
 function gameMeta(game: GameAsset, t: Translation, locale: Locale) {
+  if (game.platform === "switch") {
+    return distinctMetadata([gamePlatformLabel(game), game.format.toUpperCase(), gameStateLabel(game.catalogRole, locale)], [game.title]);
+  }
   return distinctMetadata([game.platform || game.format, game.region, game.romSetName, game.compatibility?.toLowerCase() === "unknown" ? "" : gameStateLabel(game.compatibility, locale), game.discGroupInfo?.title]
     .filter(value => value && value.toLowerCase() !== "unknown"), [game.title]) || t.assetTypeGame;
 }

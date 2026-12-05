@@ -69,6 +69,8 @@ function gamePlatformValueFromLabel(label: string) {
       return "mame";
     case "nintendo 64":
       return "n64";
+    case "nintendo switch":
+      return "switch";
     case "nintendo gamecube":
     case "gamecube":
       return "ngc";

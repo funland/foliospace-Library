@@ -484,7 +484,7 @@ func (s *Server) handleClientInfo(w http.ResponseWriter, r *http.Request) {
 			"gdi", "cdi", "chd", "iso", "bin", "cue", "ccd", "toc", "m3u", "cso", "gcm", "rvz", "7z", "dosz", "exe", "com", "bat",
 			"d88", "88d", "d98", "98d", "fdi", "xdf", "hdm", "dup", "2hd", "tfd", "nfd", "hd4", "hd5", "hd9", "fdd",
 			"h01", "hdb", "ddb", "dd6", "dcp", "dcu", "flp", "img", "ima", "fim", "thd", "nhd", "hdi", "vhd", "slh", "hdn", "cmd",
-			"py1",
+			"py1", "nsp", "xci", "nro",
 		},
 		Capabilities: clientCapabilities{
 			CatalogSearchV1:            true,
@@ -915,7 +915,7 @@ func (s *Server) handleClientGameAction(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		var dosLaunch *domain.DOSLaunch
-		if game.Platform == "dos" {
+		if game.Platform == "dos" && !launchcatalog.IsSwitchCatalogContent(game) {
 			launch, launchErr := s.service.DOSLaunch(id)
 			if launchErr != nil && !errors.Is(launchErr, sql.ErrNoRows) {
 				writeJSONOrError(w, nil, launchErr)
@@ -3050,11 +3050,15 @@ func clientPlayedGameItem(item domain.PlayedGame) clientPlayedGame {
 
 func clientGameItem(game domain.GameAsset) clientGame {
 	inputProfile := ""
-	if strings.EqualFold(game.Platform, "virtualboy") || strings.EqualFold(game.Platform, "nds") || strings.EqualFold(game.Platform, "3ds") || strings.EqualFold(game.Platform, "3do") || strings.EqualFold(game.Platform, "n64") || strings.EqualFold(game.Platform, "pc98") || strings.EqualFold(game.Platform, "dos") || strings.EqualFold(game.Platform, "psp") || strings.EqualFold(game.Platform, "ngc") || strings.EqualFold(game.Platform, "ps2") || strings.EqualFold(game.Platform, "konami-python1") {
+	emulatorHint := game.EmulatorHint
+	switch {
+	case launchcatalog.IsSwitchCatalogContent(game):
+		emulatorHint = ""
+	case strings.EqualFold(game.Platform, "virtualboy") || strings.EqualFold(game.Platform, "nds") || strings.EqualFold(game.Platform, "3ds") || strings.EqualFold(game.Platform, "3do") || strings.EqualFold(game.Platform, "n64") || strings.EqualFold(game.Platform, "pc98") || strings.EqualFold(game.Platform, "dos") || strings.EqualFold(game.Platform, "psp") || strings.EqualFold(game.Platform, "ngc") || strings.EqualFold(game.Platform, "ps2") || strings.EqualFold(game.Platform, "konami-python1"):
 		inputProfile = "standard"
-	} else if (strings.EqualFold(game.Platform, "model2") || strings.EqualFold(game.Platform, "naomi2")) && !strings.EqualFold(game.CatalogRole, "dependency") {
+	case (strings.EqualFold(game.Platform, "model2") || strings.EqualFold(game.Platform, "naomi2")) && !strings.EqualFold(game.CatalogRole, "dependency"):
 		inputProfile = "operatorArcade"
-	} else if strings.EqualFold(strings.TrimSpace(game.Title), "srmp7") || pathHasSegment(game.RelPath, "mahjong") {
+	case strings.EqualFold(strings.TrimSpace(game.Title), "srmp7") || pathHasSegment(game.RelPath, "mahjong"):
 		inputProfile = "mahjong"
 	}
 	item := clientGame{
@@ -3072,7 +3076,7 @@ func clientGameItem(game domain.GameAsset) clientGame {
 		Size:             game.Size,
 		CRC32:            game.CRC32,
 		SHA1:             game.SHA1,
-		EmulatorHint:     game.EmulatorHint,
+		EmulatorHint:     emulatorHint,
 		InputProfile:     inputProfile,
 		Compatibility:    game.Compatibility,
 		CatalogRole:      game.CatalogRole,
@@ -3106,7 +3110,7 @@ func clientGameFileName(game domain.GameAsset) string {
 }
 
 func clientGameContentMode(game domain.GameAsset) string {
-	if !strings.EqualFold(strings.TrimSpace(game.Platform), "3ds") {
+	if launchcatalog.IsSwitchCatalogContent(game) || !strings.EqualFold(strings.TrimSpace(game.Platform), "3ds") {
 		return ""
 	}
 	if strings.EqualFold(strings.TrimSpace(game.Format), "cia") {
@@ -3139,8 +3143,12 @@ func clientGameManifest(game domain.GameAsset, files []domain.GameFile, dosLaunc
 	if !game.UpdatedAt.IsZero() {
 		manifest.UpdatedAt = game.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	}
+	switchContent := launchcatalog.IsSwitchCatalogContent(game)
 	diskIndex := 0
 	for _, file := range files {
+		if switchContent && (file.Role != "package" || !launchcatalog.IsSwitchPackageFormat(game.Format)) {
+			continue
+		}
 		clientFile := clientGameFile{
 			Name: file.Name, Size: file.Size, Role: file.Role,
 			URL: fmt.Sprintf("/api/client/games/%d/files/%d", game.ID, file.Position),

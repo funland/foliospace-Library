@@ -1106,6 +1106,9 @@ func (s *Scanner) scanTaskNeedsIndex(library domain.Library, task scanFileTask, 
 }
 
 func (s *Scanner) canSkipGame(library domain.Library, path string, info fs.FileInfo, ext string, platform string) bool {
+	if platform == "switch" {
+		return s.canSkipSwitchGame(library, path, ext, info)
+	}
 	if ext == ".zip" {
 		archiveROM, detected, err := inspectConsoleROMZIP(path, false)
 		if err != nil {
@@ -1363,6 +1366,12 @@ func classifyFileKind(library domain.Library, path string, ext string) string {
 		return ""
 	}
 	if library.AssetType == "game" {
+		if relPath, err := filepath.Rel(library.RootPath, path); err == nil && hasSwitchPathContext(library, relPath) {
+			if launchcatalog.IsSwitchPackageFormat(ext) {
+				return "game"
+			}
+			return ""
+		}
 		if relPath, err := filepath.Rel(library.RootPath, path); err == nil && inferLibraryGamePlatform(library, ext, relPath) == "dos" {
 			if ext == ".zip" || ext == ".dosz" || ext == ".exe" || ext == ".com" || ext == ".bat" {
 				return "game"
@@ -1487,7 +1496,7 @@ func isGameExt(ext string) bool {
 	case ".nes", ".sfc", ".smc", ".vb", ".vboy", ".gba", ".gb", ".gbc", ".nds", ".3ds", ".cci", ".cxi", ".cia", ".z64", ".v64", ".n64", ".gdi", ".cdi", ".chd", ".iso", ".bin", ".cue", ".ccd", ".toc", ".m3u", ".img", ".pbp", ".cso", ".gcm", ".rvz", ".py1":
 		return true
 	default:
-		return false
+		return launchcatalog.IsSwitchPackageFormat(ext)
 	}
 }
 
@@ -1589,6 +1598,9 @@ func (s *Scanner) indexGameFile(library domain.Library, path string, info fs.Fil
 	checksums := checksumPair{}
 	title := gameTitle(path)
 	platform := inferLibraryGamePlatform(library, ext, relPath)
+	if platform == "switch" {
+		return s.indexSwitchGame(library, path, relPath, ext, info)
+	}
 	if platform == "dos" {
 		return s.indexDOSGameFile(library, path, info, ext, relPath)
 	}
@@ -5402,6 +5414,9 @@ func hasTriforcePathContext(library domain.Library, relPath string) bool {
 }
 
 func inferLibraryGamePlatform(library domain.Library, ext string, relPath string) string {
+	if launchcatalog.IsSwitchPackageFormat(ext) {
+		return "switch"
+	}
 	// Keep the established client routing enum while preserving arcade hardware
 	// identity in ROMSetName. This does not claim Dolphin gameplay compatibility.
 	if (ext == ".iso" || ext == ".gcm" || ext == ".rvz") && hasTriforcePathContext(library, relPath) {

@@ -23,6 +23,7 @@ test("game platform filter options come from game platform collections", async (
 
   const options = gamePlatformFilterOptions([
     { id: -1010, title: "Games / NES", collectionType: "game_platform", primaryType: "game", bookCount: 10 },
+    { id: -1058, title: "Games / Nintendo Switch", collectionType: "game_platform", primaryType: "game", bookCount: 3 },
     { id: -1060, title: "Games / Mega Drive", collectionType: "game_platform", primaryType: "game", bookCount: 12 },
     { id: -1080, title: "Games / Neo Geo", collectionType: "game_platform", primaryType: "game", bookCount: 7 },
     { id: -1081, title: "Games / CPS-1", collectionType: "game_platform", primaryType: "game", bookCount: 14 },
@@ -38,6 +39,7 @@ test("game platform filter options come from game platform collections", async (
 
   assert.deepEqual(options, [
     { value: "nes", label: "NES", count: 10 },
+    { value: "switch", label: "Nintendo Switch", count: 3 },
     { value: "md", label: "Mega Drive", count: 12 },
     { value: "neogeo", label: "Neo Geo", count: 7 },
     { value: "cps1", label: "CPS-1", count: 14 },
@@ -55,9 +57,11 @@ test("game platform filter options prefer canonical client facets", async () => 
   const { gamePlatformFilterOptionsFromFacets } = await loadGamePlatformOptionsModule();
 
   assert.deepEqual(gamePlatformFilterOptionsFromFacets([
+    { platform: "switch", title: "Nintendo Switch", count: 3 },
     { platform: "cps1", title: "CPS-1", count: 414 },
     { platform: "cps2", title: "CPS-2", count: 390 },
   ]), [
+    { value: "switch", label: "Nintendo Switch", count: 3 },
     { value: "cps1", label: "CPS-1", count: 414 },
     { value: "cps2", label: "CPS-2", count: 390 },
   ]);

@@ -3648,6 +3648,8 @@ func PlatformFromGamePlatformCollectionID(id int64) string {
 		return "nds"
 	case GamePlatformCollectionID("3ds"):
 		return "3ds"
+	case GamePlatformCollectionID("switch"):
+		return "switch"
 	case GamePlatformCollectionID("md"):
 		return "md"
 	case GamePlatformCollectionID("neogeo"):
@@ -3717,6 +3719,8 @@ func GamePlatformSortRank(platform string) int {
 		return 55
 	case "3ds", "nintendo-3ds", "nintendo 3ds", "nintendo3ds", "ctr":
 		return 57
+	case "switch", "nintendo-switch", "nintendo switch", "nintendoswitch":
+		return 58
 	case "md", "genesis", "mega-drive", "megadrive":
 		return 60
 	case "32x":
@@ -3777,6 +3781,8 @@ func GamePlatformLabel(platform string) string {
 		return "Nintendo DS"
 	case "3ds", "nintendo-3ds", "nintendo 3ds", "nintendo3ds", "ctr":
 		return "Nintendo 3DS"
+	case "switch", "nintendo-switch", "nintendo switch", "nintendoswitch":
+		return "Nintendo Switch"
 	case "3do", "panasonic 3do", "the 3do company - 3do", "3do interactive multiplayer":
 		return "3DO"
 	case "virtualboy", "virtual-boy", "virtual boy":

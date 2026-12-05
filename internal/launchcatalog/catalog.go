@@ -94,10 +94,37 @@ func IsDOSReady(launch domain.DOSLaunch) bool {
 	}
 }
 
+// IsSwitchPackageFormat lists the Switch formats supported for indexing and raw transfer.
+func IsSwitchPackageFormat(format string) bool {
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
+	case "nsp", "xci", "nro":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSwitchCatalogContent recognizes Switch formats even when the platform
+// label has been edited. Switch files never supply a launch entry.
+func IsSwitchCatalogContent(game domain.GameAsset) bool {
+	if strings.EqualFold(strings.TrimSpace(game.Platform), "switch") || IsSwitchPackageFormat(game.Format) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(game.Format)) {
+	case "nsz", "xcz":
+		return true
+	default:
+		return false
+	}
+}
+
 func CatalogRole(game domain.GameAsset, dosLaunch *domain.DOSLaunch) string {
 	role := strings.ToLower(strings.TrimSpace(game.CatalogRole))
 	if role == RoleDependency || IsKnownDependencyFile(game.FilePath) {
 		return RoleDependency
+	}
+	if IsSwitchCatalogContent(game) {
+		return RoleNeedsCuration
 	}
 	platform := strings.ToLower(strings.TrimSpace(game.Platform))
 	if platform == "dos" {

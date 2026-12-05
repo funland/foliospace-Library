@@ -643,6 +643,8 @@ Empty results return `items: []` with `total: 0`; the endpoint does not return 4
 
 The client catalog (`/api/client/games`, `/api/client/games/facets`, client search, and played-game lists) separates discovery from runtime certification. Records marked `needs-curation` remain visible and retain that `catalogRole`, so a missing launch profile does not make a user's game disappear. Records marked `dependency` remain hidden because they are not independently launchable. Clients must not interpret catalog visibility as proof that a strict runtime profile exists.
 
+Nintendo Switch files use platform ID `switch` and the display label **Nintendo Switch**. An ordinary scan of the game library or its `Switch` folder checks the structure of `.nsp`, `.xci`, and `.nro` files, including files in subfolders. Extensions are case-insensitive. These files are listed as `needs-curation` because container headers cannot reliably distinguish a base title from an update or add-on. Folder backups, split files, `.nsz`, and `.xcz` are outside the Switch indexer. Use a regular directory scan for initial indexing if the latest-additions scan already cached the folder.
+
 ### `GET /api/client/games/facets`
 
 Returns the canonical full-catalog list of **currently indexed, discoverable game platforms** for native ROM browsers. Use this endpoint to build system filters before or alongside paged `/api/client/games` loading; do not derive filter options from a single page of results. Facet counts can include `needs-curation` records and therefore describe discovery, not resolver certification.
@@ -1364,6 +1366,8 @@ Expansion or special-disk manifests include any cross-title media required at ru
 
 For DOS ZIP/DOSZ archives, `entryFile` is the normalized path of the executable *inside* the archive, not the archive filename. It is explicitly `null` when no authoritative entry can be resolved. The additive `dosLaunch` object reports `entrySource` (`unknown`, `dosboxConfig`, or `curated`), nullable `installDirectory`, `workingDirectory`, and `dosboxConfig`, literal `arguments`, safe `.bat`/`.com`/`.exe` `candidates`, and optional advisory `keymapHints`. When `installDirectory` is present, clients expose the extracted archive as `C:\<installDirectory>` while interpreting `workingDirectory` relative to that installed root. Clients must download the archive through `fileUrl`, verify its published SHA-1, extract it with their own archive safety limits, and show an entry chooser when `entryFile` is null. The server never passes a catalog command to a host shell. The manifest response also includes `updatedAt` and uses `Cache-Control: private, no-store`; clients should refresh launch metadata on every launch while caching archive bytes independently by SHA-1.
 `coverUrl` is optional. For supported retro platforms it streams a cached Libretro boxart image through FolioSpace Library; clients should fall back to their own placeholder when it is absent or returns 404.
+
+For Nintendo Switch, the manifest lists one raw `package` file with no `entryFile`. `fileUrl` and the package URL transfer the indexed bytes. Both `/resolve` and `/install` return `409 content-mode-unsupported`; Nintendo Switch catalog discovery does not advertise a runtime, title ID, or Switch 2 support. The indexer can reuse path-matched Pegasus or gamelist display metadata. It does not use filenames or those display fields to infer update or DLC relationships.
 
 ### `GET /api/client/games/{gameId}/details`
 
