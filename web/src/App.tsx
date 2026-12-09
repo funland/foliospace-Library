@@ -1,6 +1,7 @@
 import { bookFileIssueLabel, bookFileIssueReason, bookHealthCopy } from "./book-health";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComicBrowser, ComicTitleRules } from "./ComicBrowser";
+import { ComicPageJump } from "./ComicPageJump";
 import { VideoLibrary } from "./VideoLibrary";
 import { VideoPoster } from "./VideoPoster";
 import { bookCollectionTitle, bookDisplayCreator, collectionCountScope, collectionDisplayTitle, displayText, distinctMetadata, gameIssueDescription, gameStateLabel, gameTaskActionLabel, gameTaskSummary, hasThumbnailCacheDetails, loadedDiscCount, mergeThumbnailStatus, ownershipPreviewCopy, presentationCopy, scanJobDescription } from "./library-presentation";
@@ -13,7 +14,7 @@ import type { CSSProperties, FormEvent, MouseEvent, ReactNode, SyntheticEvent, T
 import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerURL from "pdfjs-dist/build/pdf.worker.mjs?url";
-import { api, request, Book, BookPrivateState, clearAuthToken, ClientInfo, ClientPreferences, CollectionPrivateState, DirectoryEntry, DirectoryListing, EpubManifest, EpubTocItem, FileError, GameAsset, GameCatalogSettings, GameCatalogTaskStatus, GameCurationItem, GameCurationSummary, GameDetails, GameMetadata, GamePlatformFacet, GamePrivateState, getActiveProfileId, getAuthToken, JobEvent, Library, ManualCollection, Page, Profile, ScanJob, Series, setActiveProfileId as persistActiveProfileId, setAuthToken, SetupStatus, ScanSettings, ThumbnailWorkerStatus, VideoAsset, VideoTranscodeQueueStatus, VideoTranscodeStatus } from "./api";
+import { api, request, Book, BookPrivateState, clearAuthToken, ClientInfo, ClientPreferences, CollectionPrivateState, ComicChapter, DirectoryEntry, DirectoryListing, EpubManifest, EpubTocItem, FileError, GameAsset, GameCatalogSettings, GameCatalogTaskStatus, GameCurationItem, GameCurationSummary, GameDetails, GameMetadata, GamePlatformFacet, GamePrivateState, getActiveProfileId, getAuthToken, JobEvent, Library, ManualCollection, Page, Profile, ScanJob, Series, setActiveProfileId as persistActiveProfileId, setAuthToken, SetupStatus, ScanSettings, ThumbnailWorkerStatus, VideoAsset, VideoTranscodeQueueStatus, VideoTranscodeStatus } from "./api";
 import {
   DEFAULT_WEBTOON_ANCHOR_RATIO,
   WEBTOON_POSITION_SCHEMA,
@@ -209,6 +210,8 @@ export function App() {
   const [epubPagePosition, setEpubPagePosition] = useState(0);
   const [epubPageCount, setEpubPageCount] = useState(1);
   const [epubTocOpen, setEpubTocOpen] = useState(false);
+  const [comicTocOpen, setComicTocOpen] = useState(false);
+  const [comicChapters, setComicChapters] = useState<ComicChapter[]>([]);
   const [epubNavigation, setEpubNavigation] = useState<EpubNavigationRequest | null>(null);
   const [epubReturnStack, setEpubReturnStack] = useState<{ pageIndex: number; pagePosition: number }[]>([]);
   const [pdfPageCount, setPdfPageCount] = useState(1);
@@ -1787,6 +1790,8 @@ export function App() {
     suppressPagedProgressSave.current = false;
     setReaderImageSizes({});
     setEpubTocOpen(false);
+    setComicTocOpen(false);
+    setComicChapters([]);
     setReaderLoadState("loading");
     try {
       await nextFrame();
@@ -1814,8 +1819,13 @@ export function App() {
         }
         setReaderLoadState("ready");
       } else {
-        const [progressResult, positionsResult] = await Promise.allSettled([api.readProgress(book.id), api.readingPositions(book.id)]);
+        const format = book.sourceFormat ?? book.format;
+        const chapterRequest = format === "rar" || format === "cbr" ? api.comicChapters(book.id) : Promise.resolve([]);
+        const [progressResult, positionsResult, chaptersResult] = await Promise.allSettled([
+          api.readProgress(book.id), api.readingPositions(book.id), chapterRequest,
+        ]);
         if (!isCurrentOpen()) return;
+        if (chaptersResult.status === "fulfilled") setComicChapters(chaptersResult.value);
         if (progressResult.status === "rejected") throw progressResult.reason;
         const progress = progressResult.value;
         // Publish the comic pages and restored page anchor together.
@@ -1969,7 +1979,17 @@ export function App() {
       setEpubPageCount(1);
     }
     if (readerPageMode === "webtoon" && book.format !== "epub" && book.format !== "pdf") {
-      requestAnimationFrame(() => scrollWebtoonToPage(clamped));
+      const position = webtoonPositionForPage(clamped, pages);
+      // The target is the start of this page, including on the final page.
+      position.documentProgress = clamped / Math.max(totalPages, 1);
+      webtoonUserActivated.current = true;
+      webtoonUserScrollUntil.current = 0;
+      webtoonRestoring.current = true;
+      setWebtoonPosition(position);
+      setWebtoonProgress(position.documentProgress);
+      setWebtoonRestorePosition(position);
+      setPageIndex(clamped);
+      return;
     }
     suppressPagedProgressSave.current = false;
     if (clamped !== pageIndex) {
@@ -2065,14 +2085,14 @@ export function App() {
   }, [selectedBook?.id, pageIndex, pages.length, readerRetryKey, readerPageMode, comicSpreadShifted, readerImageDisplayMode, readerViewport.width, readerViewport.height]);
 
   useEffect(() => {
-    if (!selectedBook || readerPageMode !== "webtoon" || selectedBook.format === "epub" || selectedBook.format === "pdf") return;
+    if (view !== "reader" || !selectedBook || readerPageMode !== "webtoon" || selectedBook.format === "epub" || selectedBook.format === "pdf") return;
     const target = webtoonRestorePosition;
     if (target === null) return;
+    let frame: number | undefined;
     const timer = window.setTimeout(() => {
       const node = webtoonRef.current;
       if (!node) return;
       const targetPageIndex = webtoonInitialPageIndex(target, pages);
-      if (!isWebtoonRestoreTargetReady(node, targetPageIndex)) return;
       const restoreTarget = resolveWebtoonRestoreTarget({
         position: target,
         pages: collectWebtoonPageMetrics(node, pages),
@@ -2080,16 +2100,21 @@ export function App() {
       });
       if (!restoreTarget) return;
       webtoonRestoring.current = true;
-      node.scrollTop = restoreTarget.scrollTop;
+      node.scrollTo({ top: restoreTarget.scrollTop, behavior: "instant" });
       setPageIndex((value) => (value === restoreTarget.pageIndex ? value : restoreTarget.pageIndex));
       setDisplayedPageIndex((value) => (value === restoreTarget.pageIndex ? value : restoreTarget.pageIndex));
-      window.requestAnimationFrame(() => {
+      // Position the placeholder now and re-align when the image gets its height.
+      if (!isWebtoonRestoreTargetReady(node, targetPageIndex)) return;
+      frame = window.requestAnimationFrame(() => {
         setWebtoonRestorePosition(null);
         webtoonRestoring.current = false;
       });
     }, 120);
-    return () => window.clearTimeout(timer);
-  }, [selectedBook?.id, readerPageMode, webtoonRestorePosition, pages, webtoonPageHeights]);
+    return () => {
+      window.clearTimeout(timer);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [view, selectedBook?.id, readerPageMode, webtoonRestorePosition, pages, webtoonPageHeights]);
 
   useEffect(() => {
     setWebtoonPageHeights({});
@@ -2263,16 +2288,12 @@ export function App() {
     node.scrollBy({ top: direction * Math.max(320, node.clientHeight * 0.88), behavior: "smooth" });
   }
 
-  function scrollWebtoonToPage(index: number) {
-    const node = webtoonRef.current;
-    const target = node?.querySelector<HTMLElement>(`[data-page-index="${index}"]`);
-    if (!node || !target) return;
-    markWebtoonUserScroll();
-    node.scrollTo({ top: Math.max(0, target.offsetTop - 10), behavior: "smooth" });
-  }
-
   function markWebtoonUserScroll() {
     if (readerTransition.current) return;
+    if (webtoonRestorePosition !== null) {
+      setWebtoonRestorePosition(null);
+      webtoonRestoring.current = false;
+    }
     webtoonUserScrollUntil.current = Date.now() + 1200;
   }
 
@@ -2308,12 +2329,10 @@ export function App() {
     setWebtoonProgress(position.documentProgress);
   }
 
-  function handleWebtoonImageLoad(event: SyntheticEvent<HTMLImageElement>, page: Page) {
+  function handleWebtoonImageSettled(event: SyntheticEvent<HTMLImageElement>, page: Page) {
     recordReaderImageSize(page, event.currentTarget);
-    const height = Math.ceil(event.currentTarget.getBoundingClientRect().height);
-    if (height > 0) {
-      setWebtoonPageHeights((items) => (items[page.index] === height ? items : { ...items, [page.index]: height }));
-    }
+    const height = Math.max(1, Math.ceil(event.currentTarget.getBoundingClientRect().height));
+    setWebtoonPageHeights((items) => (items[page.index] === height ? items : { ...items, [page.index]: height }));
     updateWebtoonPosition();
   }
 
@@ -2532,6 +2551,7 @@ export function App() {
     : "";
   const showReaderThumbControls = Boolean(selectedBook) && readerControlLayout !== "balanced" && !useWebtoonReader;
   const showComicSpreadAlignment = Boolean(selectedBook && selectedBook.format !== "epub" && selectedBook.format !== "pdf" && readerPageMode === "double");
+  const showComicPageJump = Boolean(selectedBook && selectedBook.format !== "epub" && selectedBook.format !== "pdf" && pages.length > 0);
   const visibleComicPages = comicPageIndexes(displayedPageIndex, pages.length, readerPageMode, comicSpreadShifted);
   const leftTurnLabel = pagedComicDirection === "rtl" ? t.next : t.previous;
   const rightTurnLabel = pagedComicDirection === "rtl" ? t.previous : t.next;
@@ -3557,21 +3577,33 @@ export function App() {
           <section className={readerClassName} ref={readerRef}>
             {selectedBook ? (
               <>
-                <div className="readerHeader">
+                <div className={showComicPageJump ? "readerHeader pageJumpHeader" : "readerHeader"}>
                   <div className="readerTitle">
                     <strong>{selectedBook.title}</strong>
                     {selectedBook.creator && <em>{selectedBook.creator}</em>}
-                    <span>
+                    {showComicPageJump ? (
+                      <ComicPageJump
+                        key={selectedBook.id}
+                        pageIndex={pageIndex}
+                        total={pages.length}
+                        label={t.comicPageNumber}
+                        action={t.comicPageGo}
+                        rangeError={t.comicPageRange(pages.length)}
+                        onJump={(index) => void setReaderPage(selectedBook, index)}
+                      />
+                    ) : <span>
                       {selectedBook.format === "epub"
                         ? epubChapterLabel(epubManifest, pageIndex) || t.epubChapter(pageIndex + 1)
-                        : showComicSpreadAlignment && visibleComicPages.length > 0
-                          ? <>{visibleComicPages.map((index) => index + 1).join("-")} / {pages.length}</>
-                          : <>{pageIndex + 1}{readerPageMode === "double" && pageIndex + 1 < readerTotalPages(selectedBook, pages.length, pdfPageCount)
+                        : <>{pageIndex + 1}{readerPageMode === "double" && pageIndex + 1 < readerTotalPages(selectedBook, pages.length, pdfPageCount)
                             ? `-${pageIndex + 2}` : ""} / {Math.max(readerTotalPages(selectedBook, pages.length, pdfPageCount), 1)}</>}
-                    </span>
+                    </span>}
                   </div>
                   <div className="readerToolbar" aria-label="Reader options">
                     <button onClick={returnToLibrary}>{t.backToShelf}</button>
+                    {comicChapters.length > 0 && (
+                      <button type="button" aria-expanded={comicTocOpen} aria-controls="comic-chapter-list"
+                        onClick={() => setComicTocOpen((value) => !value)}>{t.contents}</button>
+                    )}
                     {selectedBook.format === "epub" ? (
                       <>
                         <button className="epubContentsButton" onClick={() => setEpubTocOpen((value) => !value)}>{t.contents}</button>
@@ -3783,6 +3815,26 @@ export function App() {
                       <button onClick={() => readerProgressSessions.current.current?.ready ? setReaderRetryKey((value) => value + 1) : void openBook(selectedBook)}>{t.retry}</button>
                     </div>
                   )}
+                  {comicTocOpen && comicChapters.length > 0 && (
+                    <nav id="comic-chapter-list" className="epubToc comicChapterList" aria-label={t.contents}>
+                      {comicChapters[0].startIndex > 0 && (
+                        <button type="button" className={pageIndex < comicChapters[0].startIndex ? "active" : ""}
+                          onClick={() => { setComicTocOpen(false); void setReaderPage(selectedBook, 0); }}>
+                          {t.comicOuterPages}
+                        </button>
+                      )}
+                      {comicChapters.map((chapter, index) => (
+                        <div key={`${index}-${chapter.name}`}>
+                          <button type="button" disabled={chapter.pageCount === 0}
+                            className={pageIndex >= chapter.startIndex && pageIndex < chapter.startIndex + chapter.pageCount ? "active" : ""}
+                            onClick={() => { setComicTocOpen(false); void setReaderPage(selectedBook, chapter.startIndex); }}>
+                            {chapter.name}
+                          </button>
+                          {chapter.warning && <small>{chapter.warning}</small>}
+                        </div>
+                      ))}
+                    </nav>
+                  )}
                   {selectedBook.format === "epub" ? (
                     <>
                       {epubTocOpen && epubManifest && (
@@ -3885,7 +3937,8 @@ export function App() {
                                 alt={page.name}
                                 draggable={false}
                                 loading="eager"
-                                onLoad={(event) => handleWebtoonImageLoad(event, page)}
+                                onLoad={(event) => handleWebtoonImageSettled(event, page)}
+                                onError={(event) => handleWebtoonImageSettled(event, page)}
                               />
                             ) : (
                               <span className="webtoonPlaceholder" aria-hidden="true" />
@@ -5649,9 +5702,7 @@ function collectWebtoonPageMetrics(node: HTMLElement, pages: Page[]): WebtoonPag
 function isWebtoonRestoreTargetReady(node: HTMLElement, targetPageIndex: number) {
   const target = node.querySelector<HTMLElement>(`[data-page-index="${targetPageIndex}"]`);
   const image = target?.querySelector<HTMLImageElement>("img");
-  if (!target || !image) return false;
-  if (!image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) return false;
-  return target.getBoundingClientRect().height > 0;
+  return Boolean(image?.complete);
 }
 
 function encodeResourcePath(value: string) {
@@ -5943,6 +5994,7 @@ const translations = {
     clearSearchHint: "清空搜索框显示全部条目。",
     chooseCollectionHint: "从上方列表选择一个作品集。",
     contents: "目录",
+    comicOuterPages: "外层图片",
     single: "单页",
     double: "双页",
     comicDirection: "阅读方向",
@@ -5964,6 +6016,9 @@ const translations = {
     dark: "深色",
     text: "字号",
     backToShelf: "返回书架",
+    comicPageNumber: "页码",
+    comicPageGo: "跳转",
+    comicPageRange: (total: number) => `请输入 1 至 ${total} 的整数页码。`,
     fullscreen: "全屏",
     exitFullscreen: "退出全屏",
     privateStatus: "状态",
@@ -6216,6 +6271,7 @@ const translations = {
     clearSearchHint: "清空搜尋框顯示全部項目。",
     chooseCollectionHint: "從上方列表選擇一個作品集。",
     contents: "目錄",
+    comicOuterPages: "外層圖片",
     single: "單頁",
     double: "雙頁",
     comicDirection: "閱讀方向",
@@ -6237,6 +6293,9 @@ const translations = {
     dark: "深色",
     text: "字號",
     backToShelf: "返回書架",
+    comicPageNumber: "頁碼",
+    comicPageGo: "跳轉",
+    comicPageRange: (total: number) => `請輸入 1 至 ${total} 的整數頁碼。`,
     fullscreen: "全螢幕",
     exitFullscreen: "退出全螢幕",
     privateStatus: "狀態",
@@ -6489,6 +6548,7 @@ const translations = {
     clearSearchHint: "Clear the search field to show all volumes.",
     chooseCollectionHint: "Choose a collection from the list above.",
     contents: "Contents",
+    comicOuterPages: "Outer images",
     single: "Single",
     double: "Double",
     comicDirection: "Reading direction",
@@ -6510,6 +6570,9 @@ const translations = {
     dark: "Dark",
     text: "Text",
     backToShelf: "Back to Shelf",
+    comicPageNumber: "Page number",
+    comicPageGo: "Go",
+    comicPageRange: (total: number) => `Enter a whole page number from 1 to ${total}.`,
     fullscreen: "Fullscreen",
     exitFullscreen: "Exit Fullscreen",
     privateStatus: "Status",
@@ -6762,6 +6825,7 @@ const translations = {
     clearSearchHint: "検索欄をクリアすると全件表示します。",
     chooseCollectionHint: "上のリストからコレクションを選んでください。",
     contents: "目次",
+    comicOuterPages: "外側の画像",
     single: "単ページ",
     double: "見開き",
     comicDirection: "読む方向",
@@ -6783,6 +6847,9 @@ const translations = {
     dark: "ダーク",
     text: "文字",
     backToShelf: "棚へ戻る",
+    comicPageNumber: "ページ番号",
+    comicPageGo: "移動",
+    comicPageRange: (total: number) => `1〜${total} の整数を入力してください。`,
     fullscreen: "全画面",
     exitFullscreen: "全画面終了",
     privateStatus: "状態",
@@ -7035,6 +7102,7 @@ const translations = {
     clearSearchHint: "검색어를 지우면 모든 항목을 표시합니다.",
     chooseCollectionHint: "위 목록에서 컬렉션을 선택하세요.",
     contents: "목차",
+    comicOuterPages: "바깥쪽 이미지",
     single: "한 페이지",
     double: "두 페이지",
     comicDirection: "읽기 방향",
@@ -7056,6 +7124,9 @@ const translations = {
     dark: "다크",
     text: "글자",
     backToShelf: "서가로 돌아가기",
+    comicPageNumber: "페이지 번호",
+    comicPageGo: "이동",
+    comicPageRange: (total: number) => `1부터 ${total}까지의 정수를 입력하세요.`,
     fullscreen: "전체 화면",
     exitFullscreen: "전체 화면 종료",
     privateStatus: "상태",

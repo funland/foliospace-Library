@@ -2312,6 +2312,57 @@ button.danger:hover {
   font-size: 12px;
 }
 
+.readerPageJump {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  margin: 0;
+}
+
+.readerPageJumpControls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.readerPageJump input,
+.readerPageJump button {
+  min-height: 32px;
+}
+
+.readerPageJump input {
+  box-sizing: border-box;
+  width: 4.5rem;
+  padding: 3px 7px;
+  border: 1px solid #aab9be;
+  border-radius: 6px;
+  background: #fff;
+  color: #1f2a2e;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.readerPageJump small {
+  color: #a52a23;
+  font-size: 12px;
+}
+
+.readerPageJump input[aria-invalid="true"] {
+  border-color: #a52a23;
+}
+
+.reader:fullscreen .readerPageJump input,
+.reader:fullscreen .readerPageJump button {
+  border-color: #829096;
+  background: #252f33;
+  color: #edf4f6;
+}
+
+.reader:fullscreen .readerPageJump small {
+  color: #ffb4aa;
+}
+
 .readerTitle em {
   overflow: hidden;
   color: #337f92;
@@ -2921,6 +2972,19 @@ button.danger:hover {
   background: #e8f3f5;
   color: #1f2a2e;
   font-weight: 700;
+}
+
+#comic-chapter-list button {
+  width: 100%;
+  overflow-wrap: anywhere;
+  color: #1f2a2e;
+}
+
+#comic-chapter-list small {
+  display: block;
+  padding: 4px 8px 8px;
+  overflow-wrap: anywhere;
+  color: #8a371d;
 }
 
 .epubReturnButton {
@@ -3962,6 +4026,10 @@ button.danger:hover {
   }
 
   .epubReader .readerHeader {
+    max-height: none;
+  }
+
+  .readerHeader.pageJumpHeader {
     max-height: none;
   }
 

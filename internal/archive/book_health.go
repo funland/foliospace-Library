@@ -17,7 +17,7 @@ func (e *BookFileIssue) Error() string { return e.Message }
 
 func SupportsBookValidation(ext string) bool {
 	switch strings.ToLower(ext) {
-	case ".epub", ".pdf", ".zip", ".cbz":
+	case ".epub", ".pdf", ".zip", ".cbz", ".rar", ".cbr":
 		return true
 	}
 	return false
@@ -27,6 +27,10 @@ func SupportsBookValidation(ext string) bool {
 // comic page or rewriting source bytes. Operational I/O errors remain distinct.
 func ValidateBookFile(path, ext string) error {
 	ext = strings.ToLower(ext)
+	if IsRARFormat(ext) {
+		_, err := InspectRARComic(path)
+		return err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -39,31 +43,9 @@ func ValidateBookFile(path, ext string) error {
 	if info.Size() == 0 {
 		return &BookFileIssue{"empty_file", "File is empty (0 bytes)."}
 	}
-	header := make([]byte, 1024)
-	n, err := f.Read(header)
-	if err != nil && err != io.EOF {
+	header, err := readBookValidationHeader(f)
+	if err != nil {
 		return err
-	}
-	header = header[:n]
-	if bytes.Count(header, []byte{0}) == len(header) {
-		allZero := true
-		buffer := make([]byte, 64*1024)
-		for {
-			n, err = f.Read(buffer)
-			if bytes.Count(buffer[:n], []byte{0}) != n {
-				allZero = false
-				break
-			}
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if allZero {
-			return &BookFileIssue{"zero_filled_file", "File contains only zero bytes; no readable book content."}
-		}
 	}
 	if !SupportsBookValidation(ext) {
 		return nil
@@ -93,4 +75,32 @@ func ValidateBookFile(path, ext string) error {
 		}
 	}
 	return nil
+}
+
+func readBookValidationHeader(reader io.Reader) ([]byte, error) {
+	header := make([]byte, 1024)
+	n, err := reader.Read(header)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, &BookFileIssue{"empty_file", "File is empty (0 bytes)."}
+	}
+	header = header[:n]
+	if bytes.Count(header, []byte{0}) != len(header) {
+		return header, nil
+	}
+	buffer := make([]byte, 64*1024)
+	for {
+		n, err = reader.Read(buffer)
+		if bytes.Count(buffer[:n], []byte{0}) != n {
+			return header, nil
+		}
+		if err == io.EOF {
+			return nil, &BookFileIssue{"zero_filled_file", "File contains only zero bytes; no readable book content."}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 }

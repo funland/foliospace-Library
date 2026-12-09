@@ -1,10 +1,31 @@
 package service
 
 import (
+	"bytes"
+	"image/jpeg"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestDownsampleAsymmetricProgressiveJPEG(t *testing.T) {
+	original, err := os.ReadFile(filepath.Join("..", "imagecodec", "testdata", "asymmetric-progressive.jpeg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Service{imageTransforms: make(chan struct{}, 1)}
+	display, err := s.downsamplePageStream(io.NopCloser(bytes.NewReader(original)), "image/jpeg", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer display.Body.Close()
+	config, err := jpeg.DecodeConfig(display.Body)
+	if err != nil || display.ContentType != "image/jpeg" || config.Width != 10 || config.Height != 11 {
+		t.Fatalf("display image dimensions = %+v, format %s, error %v", config, display.ContentType, err)
+	}
+}
 
 func TestLargeJPEGPreviewLimits(t *testing.T) {
 	for _, tt := range []struct {

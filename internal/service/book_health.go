@@ -14,11 +14,20 @@ func (s *Service) ValidateBookFile(id int64) (domain.Book, error) {
 	if err != nil {
 		return book, err
 	}
+	if archive.IsRARFormat(book.Format) {
+		_, updated, err := s.inspectRARComicBook(book)
+		return updated, err
+	}
+	return s.recordBookFileValidation(book, archive.ValidateBookFile(book.FilePath, filepath.Ext(book.FilePath)))
+}
+
+func (s *Service) recordBookFileValidation(book domain.Book, validationErr error) (domain.Book, error) {
+	id := book.ID
 	index, err := s.store.FileIndexByPath(book.FilePath)
 	if err != nil {
 		return book, err
 	}
-	err = archive.ValidateBookFile(book.FilePath, filepath.Ext(book.FilePath))
+	err = validationErr
 	var issue *archive.BookFileIssue
 	if err != nil && !errors.As(err, &issue) {
 		return book, err

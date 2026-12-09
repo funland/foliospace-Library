@@ -28,6 +28,10 @@ var imageExts = map[string]string{
 }
 
 func ListPages(path string) ([]domain.Page, error) {
+	if hasRARExtension(path) {
+		layout, err := InspectRARComic(path)
+		return layout.Pages, err
+	}
 	reader, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, fmt.Errorf("open zip: %w", err)
@@ -136,6 +140,9 @@ func cleanStringList(values []string) []string {
 }
 
 func OpenPage(path string, pageIndex int) (io.ReadCloser, string, error) {
+	if hasRARExtension(path) {
+		return openRARPage(path, pageIndex)
+	}
 	reader, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, "", fmt.Errorf("open zip: %w", err)
@@ -165,6 +172,17 @@ type CoverMetadata struct {
 }
 
 func CoverInfo(path string) (CoverMetadata, error) {
+	if hasRARExtension(path) {
+		_, cover, err := rarCover(path)
+		if !isRARNoOuterPages(err) {
+			return cover, err
+		}
+		layout, err := InspectRARComic(path)
+		if err != nil {
+			return CoverMetadata{}, err
+		}
+		return RARIndexedCoverInfo(path, layout.Pages[0])
+	}
 	reader, err := zip.OpenReader(path)
 	if err != nil {
 		return CoverMetadata{}, fmt.Errorf("open zip: %w", err)
@@ -194,6 +212,9 @@ func CoverInfo(path string) (CoverMetadata, error) {
 }
 
 func OpenCover(path string) (io.ReadCloser, string, error) {
+	if hasRARExtension(path) {
+		return openRARCover(path)
+	}
 	reader, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, "", fmt.Errorf("open zip: %w", err)
@@ -248,30 +269,34 @@ func selectCoverFile(files []*zip.File) *zip.File {
 	if len(files) == 0 {
 		return nil
 	}
-	first := files[0]
-	firstConfig, firstConfigOK := imageConfig(first)
+	index := selectCoverIndex(len(files), func(index int) string { return files[index].Name }, func(index int) (image.Config, bool) {
+		return imageConfig(files[index])
+	})
+	return files[index]
+}
+
+func selectCoverIndex(count int, nameAt func(int) string, configAt func(int) (image.Config, bool)) int {
+	first := nameAt(0)
+	firstConfig, firstConfigOK := configAt(0)
 	firstIsLandscape := firstConfigOK && firstConfig.Width > firstConfig.Height
-	firstIsCoverZero := isCoverZeroName(first.Name)
-	limit := len(files)
-	if limit > 8 {
-		limit = 8
-	}
-	for _, file := range files[1:limit] {
-		if !isCoverCandidateName(file.Name) {
+	firstIsCoverZero := isCoverZeroName(first)
+	for index := 1; index < min(count, 8); index++ {
+		name := nameAt(index)
+		if !isCoverCandidateName(name) {
 			continue
 		}
-		if firstIsCoverZero && isCoverOneName(file.Name) {
-			return file
+		if firstIsCoverZero && isCoverOneName(name) {
+			return index
 		}
-		config, ok := imageConfig(file)
+		config, ok := configAt(index)
 		if !ok {
 			continue
 		}
-		if config.Height > config.Width && (firstIsLandscape || firstIsCoverZero || !isCoverCandidateName(first.Name)) {
-			return file
+		if config.Height > config.Width && (firstIsLandscape || firstIsCoverZero || !isCoverCandidateName(first)) {
+			return index
 		}
 	}
-	return first
+	return 0
 }
 
 func imageConfig(file *zip.File) (image.Config, bool) {

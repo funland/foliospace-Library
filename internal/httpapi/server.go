@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"foliospace-reader/internal/archive"
 	"foliospace-reader/internal/domain"
 	"foliospace-reader/internal/gamepresentation"
 	"foliospace-reader/internal/launchcatalog"
@@ -479,7 +480,7 @@ func (s *Server) handleClientInfo(w http.ResponseWriter, r *http.Request) {
 		ServiceVersion: serviceVersion,
 		APIVersion:     "v1",
 		SupportedFormats: []string{
-			"cbz", "zip", "epub", "pdf", "mp4", "m4v", "mov", "mkv", "avi", "webm",
+			"cbz", "zip", "cbr", "rar", "epub", "pdf", "mp4", "m4v", "mov", "mkv", "avi", "webm",
 			"nes", "sfc", "smc", "vb", "vboy", "gba", "gb", "gbc", "nds", "3ds", "cci", "cxi", "cia", "z64", "v64", "n64",
 			"gdi", "cdi", "chd", "iso", "bin", "cue", "ccd", "toc", "m3u", "cso", "gcm", "rvz", "7z", "dosz", "exe", "com", "bat",
 			"d88", "88d", "d98", "98d", "fdi", "xdf", "hdm", "dup", "2hd", "tfd", "nfd", "hd4", "hd5", "hd9", "fdd",
@@ -630,6 +631,9 @@ func (s *Server) handleClientBookAction(w http.ResponseWriter, r *http.Request) 
 	}
 	if tail == "manifest" && r.Method == http.MethodGet {
 		manifest, err := s.clientBookManifest(id, s.requestProfileID(r))
+		if archive.IsRARFormat(manifest.SourceFormat) {
+			w.Header().Set("Cache-Control", rarPageCacheControl)
+		}
 		writeJSONOrError(w, manifest, err)
 		return
 	}
@@ -696,6 +700,9 @@ func (s *Server) streamClientBookFile(w http.ResponseWriter, r *http.Request, bo
 	if disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disposition != "" {
 		w.Header().Set("Content-Disposition", disposition)
 	}
+	if archive.IsRARFormat(book.Format) {
+		w.Header().Set("Content-Type", "application/vnd.rar")
+	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }
@@ -709,12 +716,13 @@ func (s *Server) handleClientBooks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.service.ListBooksPageForProfile(domain.BookListOptions{
-		Limit:     queryInt(r, "limit", 60, 200),
-		Offset:    queryInt(r, "offset", 0, 0),
-		Query:     r.URL.Query().Get("q"),
-		Sort:      r.URL.Query().Get("sort"),
-		Direction: r.URL.Query().Get("direction"),
-		Format:    r.URL.Query().Get("format"),
+		Limit:               queryInt(r, "limit", 60, 200),
+		Offset:              queryInt(r, "offset", 0, 0),
+		Query:               r.URL.Query().Get("q"),
+		Sort:                r.URL.Query().Get("sort"),
+		Direction:           r.URL.Query().Get("direction"),
+		Format:              r.URL.Query().Get("format"),
+		LegacyReaderFormats: true,
 	}, s.requestProfileID(r))
 	writeJSONOrError(w, clientBookListPage(bookListPageWithThumbnails(page)), err)
 }
@@ -1568,9 +1576,11 @@ func (s *Server) clientBookManifest(bookID int64, profileID int64) (clientBookMa
 		return clientBookManifestResponse{}, err
 	}
 
+	clientBook := clientBookItem(book)
 	out := clientBookManifestResponse{
-		Book:              clientBookItem(book),
-		Format:            book.Format,
+		Book:              clientBook,
+		Format:            clientBook.Format,
+		SourceFormat:      clientBook.SourceFormat,
 		CoverURL:          clientCoverURL(book.ID) + bookArtworkRevision(book),
 		FileURL:           clientBookDownloadURL(book.ID),
 		Progress:          progress,
@@ -1598,17 +1608,14 @@ func (s *Server) clientBookManifest(bookID int64, profileID int64) (clientBookMa
 	if err != nil {
 		return clientBookManifestResponse{}, err
 	}
-	out.Pages = make([]clientPageRef, 0, len(pages))
-	for _, page := range pages {
-		pageURL := fmt.Sprintf("/api/books/%d/pages/%d", book.ID, page.Index)
-		out.Pages = append(out.Pages, clientPageRef{
-			Index:      page.Index,
-			Name:       page.Name,
-			PageKey:    page.PageKey,
-			URL:        pageURL,
-			DisplayURL: pageURL + "?maxWidth=1200&preview=2",
-		})
+	isRAR := archive.IsRARFormat(book.Format)
+	if isRAR {
+		out.Chapters, err = s.service.RARComicChapters(bookID)
+		if err != nil {
+			return clientBookManifestResponse{}, err
+		}
 	}
+	out.Pages = clientPageRefs(book.ID, pages, isRAR)
 	return out, nil
 }
 
@@ -1616,7 +1623,7 @@ func readerModesForBookFormat(format string) []string {
 	switch strings.ToLower(format) {
 	case "epub":
 		return []string{"single"}
-	case "cbz", "zip", "pdf":
+	case "cbz", "zip", "cbr", "rar", "pdf":
 		return []string{"single", "double", "webtoon"}
 	default:
 		return []string{"single"}
@@ -1831,11 +1838,12 @@ func (s *Server) handleCollectionAction(w http.ResponseWriter, r *http.Request) 
 			Direction: r.URL.Query().Get("direction"),
 			Format:    r.URL.Query().Get("format"),
 		}, profileID)
-		writeJSONOrError(w, bookListPageWithThumbnails(page), err)
+		page.Items = collectionVolumes(page.Items)
+		writeJSONOrError(w, page, err)
 		return
 	}
 	items, err := s.service.ListBooksForProfile(id, profileID)
-	writeJSONOrError(w, booksWithThumbnails(items), err)
+	writeJSONOrError(w, collectionVolumes(items), err)
 }
 
 func (s *Server) handleContinueReading(w http.ResponseWriter, r *http.Request) {
@@ -1983,8 +1991,23 @@ func (s *Server) handleBookAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tail == "pages" && r.Method == http.MethodGet {
+		book, err := s.service.Book(id)
+		if err != nil {
+			writeJSONOrError(w, nil, err)
+			return
+		}
 		pages, err := s.service.Pages(id)
-		writeJSONOrError(w, pages, err)
+		if archive.IsRARFormat(book.Format) {
+			w.Header().Set("Cache-Control", rarPageCacheControl)
+			writeJSONOrError(w, clientPageRefs(id, pages, true), err)
+			return
+		}
+		writeJSONOrError(w, displayRARComicPages(pages), err)
+		return
+	}
+	if tail == "chapters" && r.Method == http.MethodGet {
+		chapters, err := s.service.RARComicChapters(id)
+		writeJSONOrError(w, chapters, err)
 		return
 	}
 	if strings.HasPrefix(tail, "pages/") && r.Method == http.MethodGet {
@@ -2059,11 +2082,18 @@ func (s *Server) handleBookAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if tail == "analyze" && r.Method == http.MethodPost {
 		pages, err := s.service.AnalyzeBook(id)
-		writeJSONOrError(w, pages, err)
+		writeJSONOrError(w, displayRARComicPages(pages), err)
 		return
 	}
 
 	http.NotFound(w, r)
+}
+
+func displayRARComicPages(pages []domain.Page) []domain.Page {
+	for i := range pages {
+		pages[i].Name = archive.RARPageDisplayName(pages[i].Name)
+	}
+	return pages
 }
 
 func domainDefaultProgress(bookID int64) map[string]any {
@@ -2140,9 +2170,19 @@ func (s *Server) streamPage(w http.ResponseWriter, r *http.Request, bookID int64
 		http.ServeFile(w, r, book.FilePath)
 		return
 	}
-	page, err := s.service.OpenPageWithOptions(bookID, pageIndex, service.PageImageOptions{
-		MaxWidth: parsePageMaxWidth(r),
-	})
+	isRAR := archive.IsRARFormat(book.Format)
+	options := service.PageImageOptions{MaxWidth: parsePageMaxWidth(r)}
+	if isRAR {
+		w.Header().Set("Cache-Control", rarPageCacheControl)
+		if values := r.URL.Query()[rarPageRevisionParam]; len(values) > 0 {
+			options.RARPageRevision = &values[0]
+		}
+	}
+	page, err := s.service.OpenPageWithOptions(bookID, pageIndex, options)
+	if errors.Is(err, service.ErrStaleRARPage) {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -2150,7 +2190,9 @@ func (s *Server) streamPage(w http.ResponseWriter, r *http.Request, bookID int64
 	defer page.Body.Close()
 
 	w.Header().Set("Content-Type", page.ContentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if !isRAR {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	_, _ = io.Copy(w, page.Body)
 }
 
@@ -2664,6 +2706,7 @@ type clientBook struct {
 	Description            string   `json:"description,omitempty"`
 	BookType               string   `json:"bookType"`
 	Format                 string   `json:"format"`
+	SourceFormat           string   `json:"sourceFormat,omitempty"`
 	PageCount              int      `json:"pageCount"`
 	CoverStatus            string   `json:"coverStatus"`
 	CoverURL               string   `json:"coverUrl"`
@@ -2698,15 +2741,17 @@ type clientBookListPageResponse struct {
 }
 
 type clientBookManifestResponse struct {
-	Book              clientBook          `json:"book"`
-	Format            string              `json:"format"`
-	CoverURL          string              `json:"coverUrl"`
-	FileURL           string              `json:"fileUrl"`
-	Progress          clientProgress      `json:"progress"`
-	ReaderModes       []string            `json:"readerModes"`
-	DefaultReaderMode string              `json:"defaultReaderMode"`
-	Pages             []clientPageRef     `json:"pages,omitempty"`
-	EPUB              *clientEPUBOpenInfo `json:"epub,omitempty"`
+	Book              clientBook            `json:"book"`
+	Format            string                `json:"format"`
+	SourceFormat      string                `json:"sourceFormat,omitempty"`
+	CoverURL          string                `json:"coverUrl"`
+	FileURL           string                `json:"fileUrl"`
+	Progress          clientProgress        `json:"progress"`
+	ReaderModes       []string              `json:"readerModes"`
+	DefaultReaderMode string                `json:"defaultReaderMode"`
+	Pages             []clientPageRef       `json:"pages,omitempty"`
+	Chapters          []domain.ComicChapter `json:"chapters,omitempty"`
+	EPUB              *clientEPUBOpenInfo   `json:"epub,omitempty"`
 }
 
 type clientGame struct {
@@ -3000,6 +3045,14 @@ func booksWithThumbnails(books []domain.Book) []domain.Book {
 func bookListPageWithThumbnails(page domain.BookListPage) domain.BookListPage {
 	page.Items = booksWithThumbnails(page.Items)
 	return page
+}
+
+func collectionVolumes(books []domain.Book) []domain.Book {
+	out := booksWithThumbnails(books)
+	for i := range out {
+		out[i].Format, out[i].SourceFormat = readerBookFormats(out[i].Format)
+	}
+	return out
 }
 
 func bookWithThumbnail(book domain.Book) domain.Book {
@@ -3481,7 +3534,17 @@ func htmlEscape(value string) string {
 	return value
 }
 
+// Reader v1 clients use format to choose the image-page renderer. The source
+// still uses its real format and filename for the separate raw file download.
+func readerBookFormats(format string) (readerFormat, sourceFormat string) {
+	if archive.IsRARFormat(format) {
+		return "cbz", format
+	}
+	return format, ""
+}
+
 func clientBookItem(book domain.Book) clientBook {
+	format, sourceFormat := readerBookFormats(book.Format)
 	var fileSize *int64
 	if strings.TrimSpace(book.FilePath) != "" {
 		size := book.FileSize
@@ -3498,7 +3561,8 @@ func clientBookItem(book domain.Book) clientBook {
 		Creator:                book.Creator,
 		Description:            book.Description,
 		BookType:               book.BookType,
-		Format:                 book.Format,
+		Format:                 format,
+		SourceFormat:           sourceFormat,
 		PageCount:              book.PageCount,
 		CoverStatus:            book.CoverStatus,
 		CoverURL:               clientCoverURL(book.ID) + bookArtworkRevision(book),

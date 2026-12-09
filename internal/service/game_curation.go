@@ -258,7 +258,7 @@ func gameCurationIssue(game domain.GameAsset, readyProfiles int, policies []doma
 }
 
 func (s *Service) handleCompletedScan(library domain.Library, job domain.ScanJob) {
-	if scanner.IsSwitchCatalogScanTarget(library, job.TargetPath) {
+	if job.SingleRARBookFile || scanner.IsSwitchCatalogScanTarget(library, job.TargetPath) {
 		return
 	}
 	// A completed scan is also a safe retry point for files that failed hashing

@@ -49,12 +49,13 @@ type Scanner struct {
 }
 
 type scanScope struct {
-	rootPath         string
-	fullScan         bool
-	deferPageIndex   bool
-	bookMetadata     *bookmeta.Resolver
-	metadataWarnings *sync.Map
-	ownership        *scanOwnership
+	rootPath          string
+	fullScan          bool
+	singleRARBookFile bool
+	deferPageIndex    bool
+	bookMetadata      *bookmeta.Resolver
+	metadataWarnings  *sync.Map
+	ownership         *scanOwnership
 }
 
 type scanDirState struct {
@@ -183,6 +184,7 @@ func (s *Scanner) RunRecentScanJobPath(library domain.Library, job domain.ScanJo
 }
 
 func (s *Scanner) runScanJob(library domain.Library, job domain.ScanJob, scope scanScope) (domain.ScanJob, error) {
+	job.SingleRARBookFile = scope.singleRARBookFile
 	var ownershipErr error
 	scope.ownership, ownershipErr = s.scanOwnership(library, scope.rootPath)
 	if ownershipErr != nil {
@@ -243,7 +245,7 @@ func (s *Scanner) runScanJob(library domain.Library, job domain.ScanJob, scope s
 			_ = s.store.UpdateScanJob(job)
 			return nil
 		}
-		if kind == "book" {
+		if kind == "book" && !archive.IsRARFormat(ext) {
 			if result, err := s.checkBookFile(library, path, info, ext, scope.bookMetadata); err != nil {
 				if result.MetadataUpdated {
 					job.MetadataUpdatedFiles++
@@ -406,7 +408,7 @@ func (s *Scanner) runScanJob(library domain.Library, job domain.ScanJob, scope s
 		result, err := s.indexScanFile(library, job.ID, path, info, ext, scope)
 		if err != nil {
 			job.ErrorCount++
-			_ = s.recordPathError(library.ID, job.ID, path, domain.ErrorArchiveOpenFailed, err.Error())
+			_ = s.recordPathError(library.ID, job.ID, path, archiveScanErrorCode(ext, err), err.Error())
 			_ = s.store.AddJobEvent(job.ID, "error", "archive failed: "+path)
 			_ = s.store.UpdateScanJob(job)
 			return nil
@@ -450,13 +452,15 @@ func (s *Scanner) runScanJob(library domain.Library, job domain.ScanJob, scope s
 			_ = s.store.AddJobEvent(job.ID, "error", "cleanup failed: "+err.Error())
 			return job, err
 		}
-	} else if err := s.store.DeleteEmptySeries(library.ID); err != nil {
-		job.Status = "failed"
-		job.CurrentPath = ""
-		job.FinishedAt = time.Now()
-		_ = s.store.UpdateScanJob(job)
-		_ = s.store.AddJobEvent(job.ID, "error", "cleanup failed: "+err.Error())
-		return job, err
+	} else if !scope.singleRARBookFile {
+		if err := s.store.DeleteEmptySeries(library.ID); err != nil {
+			job.Status = "failed"
+			job.CurrentPath = ""
+			job.FinishedAt = time.Now()
+			_ = s.store.UpdateScanJob(job)
+			_ = s.store.AddJobEvent(job.ID, "error", "cleanup failed: "+err.Error())
+			return job, err
+		}
 	}
 
 	job.Status = "completed"
@@ -678,7 +682,13 @@ func scanScopeForPath(library domain.Library, targetPath string) (scanScope, err
 		return scanScope{}, err
 	}
 	fullScan := targetPath == rootPath
-	return scanScope{rootPath: targetPath, fullScan: fullScan, deferPageIndex: !fullScan}, nil
+	scope := scanScope{rootPath: targetPath, fullScan: fullScan, deferPageIndex: !fullScan}
+	ext := strings.ToLower(filepath.Ext(targetPath))
+	if !fullScan && archive.IsRARFormat(ext) && classifyFileKind(library, targetPath, ext) == "book" {
+		info, err := os.Lstat(targetPath)
+		scope.singleRARBookFile = err == nil && info.Mode().IsRegular()
+	}
+	return scope, nil
 }
 
 func (s *Scanner) walkScanScope(library domain.Library, scope scanScope, dirStates map[string]*scanDirState, walkFn fs.WalkDirFunc) error {
@@ -898,13 +908,15 @@ func (s *Scanner) runScanJobConcurrent(library domain.Library, job domain.ScanJo
 			_ = s.store.AddJobEvent(job.ID, "error", "cleanup failed: "+err.Error())
 			return job, err
 		}
-	} else if err := s.store.DeleteEmptySeries(library.ID); err != nil {
-		job.Status = "failed"
-		job.CurrentPath = ""
-		job.FinishedAt = time.Now()
-		_ = s.store.UpdateScanJob(job)
-		_ = s.store.AddJobEvent(job.ID, "error", "cleanup failed: "+err.Error())
-		return job, err
+	} else if !scope.singleRARBookFile {
+		if err := s.store.DeleteEmptySeries(library.ID); err != nil {
+			job.Status = "failed"
+			job.CurrentPath = ""
+			job.FinishedAt = time.Now()
+			_ = s.store.UpdateScanJob(job)
+			_ = s.store.AddJobEvent(job.ID, "error", "cleanup failed: "+err.Error())
+			return job, err
+		}
 	}
 
 	job.Status = "completed"
@@ -922,7 +934,7 @@ func (s *Scanner) processScanTask(library domain.Library, jobID int64, task scan
 	setCurrent := func(job *domain.ScanJob) {
 		job.CurrentPath = task.path
 	}
-	if task.kind == "book" {
+	if task.kind == "book" && !archive.IsRARFormat(task.ext) {
 		if result, err := s.checkBookFile(library, task.path, task.info, task.ext, scope.bookMetadata); err != nil {
 			updateJob(func(job *domain.ScanJob) {
 				if result.MetadataUpdated {
@@ -1069,7 +1081,7 @@ func (s *Scanner) processScanTask(library domain.Library, jobID int64, task scan
 
 	result, err := s.indexScanFile(library, jobID, task.path, task.info, task.ext, scope)
 	if err != nil {
-		s.recordTaskError(library.ID, jobID, task.path, domain.ErrorArchiveOpenFailed, "archive failed: ", err, updateJob)
+		s.recordTaskError(library.ID, jobID, task.path, archiveScanErrorCode(task.ext, err), "archive failed: ", err, updateJob)
 		return
 	}
 	updateJob(func(job *domain.ScanJob) {
@@ -1484,7 +1496,7 @@ func isDedicatedDiscPlatformFormat(platform, ext string) bool {
 }
 
 func isBookExt(ext string) bool {
-	return ext == ".cbz" || ext == ".zip" || ext == ".epub" || ext == ".7z" || ext == ".pdf"
+	return ext == ".cbz" || ext == ".zip" || ext == ".epub" || ext == ".7z" || ext == ".pdf" || archive.IsRARFormat(ext)
 }
 
 func isGamePackageExt(ext string) bool {
@@ -1545,6 +1557,9 @@ func canSkipUnchangedBook(library domain.Library, path string, index store.FileI
 }
 
 func (s *Scanner) indexFile(library domain.Library, jobID int64, path string, info fs.FileInfo, ext string, resolver *bookmeta.Resolver) (indexedBookResult, error) {
+	if archive.IsRARFormat(ext) {
+		return s.indexRARComic(library, jobID, path, info, ext, resolver)
+	}
 	result, err := s.indexFileMetadata(library, path, info, ext, resolver)
 	if err != nil {
 		return result, err
@@ -1566,7 +1581,7 @@ func (s *Scanner) indexScanFile(library domain.Library, jobID int64, path string
 			s.recordBookMetadataWarning(jobID, scope, err)
 		}
 	}
-	if scope.deferPageIndex {
+	if scope.deferPageIndex && !archive.IsRARFormat(ext) {
 		if ext != ".epub" {
 			return s.indexBasicFileMetadata(library, path, info, ext, scope.bookMetadata)
 		}

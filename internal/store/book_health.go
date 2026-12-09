@@ -7,6 +7,8 @@ import (
 	"fmt"
 )
 
+const recoverableBookFileErrorCodesSQL = `'empty_file','zero_filled_file','invalid_book_container','invalid_epub','archive_open_failed','archive_empty','rar_limits','rar_invalid','rar_no_image_pages','rar_unsupported','rar_encrypted','rar_multivolume','rar_nested_invalid'`
+
 func bookHealthKey(id int64) string { return fmt.Sprintf("book-file-health:%d", id) }
 
 // Only diagnostic settings change. Identity, pages, progress and manual metadata
@@ -15,7 +17,7 @@ func (s *Store) SetBookFileHealth(bookID int64, code, message string) error {
 	if code == "" {
 		if _, err := s.Setting(bookHealthKey(bookID)); errors.Is(err, sql.ErrNoRows) {
 			var count int
-			if err := s.db.QueryRow(`SELECT COUNT(*) FROM file_errors e WHERE (e.book_id=? OR e.path IN (SELECT abs_path FROM files WHERE book_id=?)) AND e.code IN ('empty_file','zero_filled_file','invalid_book_container','invalid_epub','archive_open_failed','archive_empty')`, bookID, bookID).Scan(&count); err != nil {
+			if err := s.db.QueryRow(`SELECT COUNT(*) FROM file_errors e WHERE (e.book_id=? OR e.path IN (SELECT abs_path FROM files WHERE book_id=?)) AND e.code IN (`+recoverableBookFileErrorCodesSQL+`)`, bookID, bookID).Scan(&count); err != nil {
 				return err
 			}
 			if count == 0 {

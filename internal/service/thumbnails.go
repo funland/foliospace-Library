@@ -168,7 +168,7 @@ func (s *Service) OpenBookThumbnail(bookID int64, size string) (ThumbnailStream,
 	if err != nil {
 		return ThumbnailStream{}, err
 	}
-	marker := bookThumbnailSourceCacheMarker(book)
+	marker := s.bookThumbnailSourceCacheMarker(book)
 	isLargeCover := strings.HasPrefix(marker, largeJPEGThumbnailMarker)
 	cacheKey, err := s.bookThumbnailCacheKeyWithMarker(book, size, marker)
 	if err != nil {
@@ -500,7 +500,7 @@ func (s *Service) generateThumbnailJob(ctx context.Context, job domain.Thumbnail
 	}
 	if err != nil {
 		decodeErr := fmt.Errorf("decode thumbnail source: %w", err)
-		if book.Format == "pdf" || strings.HasPrefix(bookThumbnailSourceCacheMarker(book), largeJPEGThumbnailMarker) {
+		if book.Format == "pdf" || strings.HasPrefix(s.bookThumbnailSourceCacheMarker(book), largeJPEGThumbnailMarker) {
 			return decodeErr
 		}
 		return s.writeGenericThumbnailJob(job, book, cachePath, decodeErr)
@@ -560,7 +560,7 @@ func (s *Service) openBookThumbnailSource(book domain.Book) (PageStream, error) 
 	if book.Format == "pdf" {
 		return renderPDFCover(book.FilePath, pdfThumbnailRenderDPI)
 	}
-	body, contentType, err := archive.OpenCover(book.FilePath)
+	body, contentType, err := s.openArchiveBookCover(book)
 	if err != nil {
 		return PageStream{}, err
 	}
@@ -568,7 +568,7 @@ func (s *Service) openBookThumbnailSource(book domain.Book) (PageStream, error) 
 }
 
 func (s *Service) bookThumbnailCacheKey(book domain.Book, size string) (string, error) {
-	return s.bookThumbnailCacheKeyWithMarker(book, size, bookThumbnailSourceCacheMarker(book))
+	return s.bookThumbnailCacheKeyWithMarker(book, size, s.bookThumbnailSourceCacheMarker(book))
 }
 
 func (s *Service) bookThumbnailCacheKeyWithMarker(book domain.Book, size string, marker string) (string, error) {
@@ -589,7 +589,7 @@ func (s *Service) bookThumbnailCacheKeyWithMarker(book domain.Book, size string,
 	return hex.EncodeToString(sum[:])[:20], nil
 }
 
-func bookThumbnailSourceCacheMarker(book domain.Book) string {
+func (s *Service) bookThumbnailSourceCacheMarker(book domain.Book) string {
 	if book.Format == "pdf" {
 		return pdfThumbnailSourceCacheMarker()
 	}
@@ -603,10 +603,10 @@ func bookThumbnailSourceCacheMarker(book domain.Book) string {
 		}
 		return "epub-cover:" + manifest.CoverHref
 	}
-	if book.Format != "zip" && book.Format != "cbz" {
+	if book.Format != "zip" && book.Format != "cbz" && !archive.IsRARFormat(book.Format) {
 		return ""
 	}
-	info, err := archive.CoverInfo(book.FilePath)
+	info, err := s.archiveBookCoverInfo(book)
 	if err != nil || strings.TrimSpace(info.Name) == "" {
 		return ""
 	}

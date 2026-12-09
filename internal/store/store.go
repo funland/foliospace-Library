@@ -1364,8 +1364,12 @@ func bookListWhere(options domain.BookListOptions) (string, []any) {
 	format := strings.ToLower(strings.TrimSpace(options.Format))
 	if format != "" && format != "all" {
 		format = strings.TrimPrefix(format, ".")
-		whereParts = append(whereParts, "LOWER(b.format) = ?")
-		args = append(args, format)
+		if options.LegacyReaderFormats && format == "cbz" {
+			whereParts = append(whereParts, "LOWER(b.format) IN ('cbz', 'cbr', 'rar')")
+		} else {
+			whereParts = append(whereParts, "LOWER(b.format) = ?")
+			args = append(args, format)
+		}
 	}
 	if len(whereParts) == 0 {
 		return "", args
@@ -4075,24 +4079,49 @@ func scanFileIndex(row scanner) (FileIndex, error) {
 }
 
 func (s *Store) ReplacePages(bookID int64, pages []domain.Page) error {
+	return s.replacePages(bookID, pages, nil)
+}
+
+func (s *Store) ReplaceRARComicPages(bookID int64, pages []domain.Page, chapters []domain.ComicChapter) error {
+	if chapters == nil {
+		chapters = []domain.ComicChapter{}
+	}
+	return s.replacePages(bookID, pages, &chapters)
+}
+
+func (s *Store) replacePages(bookID int64, pages []domain.Page, chapters *[]domain.ComicChapter) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM pages WHERE book_id = ?`, bookID); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	for _, page := range pages {
-		if _, err := tx.Exec(`INSERT INTO pages(book_id, page_index, entry_name) VALUES(?, ?, ?)`, bookID, page.Index, page.Name); err != nil {
-			_ = tx.Rollback()
+	defer tx.Rollback()
+	if chapters != nil {
+		if err := replaceRARPagesTx(tx, bookID, pages); err != nil {
 			return err
 		}
+	} else {
+		if _, err := tx.Exec(`DELETE FROM pages WHERE book_id = ?`, bookID); err != nil {
+			return err
+		}
+		for _, page := range pages {
+			if _, err := tx.Exec(`INSERT INTO pages(book_id, page_index, entry_name) VALUES(?, ?, ?)`, bookID, page.Index, page.Name); err != nil {
+				return err
+			}
+		}
 	}
-	_, err = tx.Exec(`UPDATE books SET page_count = ?, analyzed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, len(pages), bookID)
-	if err != nil {
-		_ = tx.Rollback()
+	if _, err := tx.Exec(`UPDATE books SET page_count = ?, analyzed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, len(pages), bookID); err != nil {
 		return err
+	}
+	if chapters != nil {
+		value, err := json.Marshal(*chapters)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO app_settings(key,value) VALUES(?,?)
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`,
+			rarChapterKey(bookID), string(value)); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -4657,7 +4686,9 @@ func (s *Store) ProgressForProfile(bookID int64, profileID int64) (domain.ReadPr
 
 func (s *Store) RecordFileError(input domain.FileErrorInput) error {
 	_, err := s.db.Exec(`INSERT INTO file_errors(library_id, book_id, file_id, job_id, path, code, message) VALUES(?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(path, code) DO UPDATE SET book_id = CASE WHEN excluded.book_id > 0 THEN excluded.book_id ELSE file_errors.book_id END, file_id = CASE WHEN excluded.file_id > 0 THEN excluded.file_id ELSE file_errors.file_id END, message = excluded.message, job_id = excluded.job_id, last_seen = CURRENT_TIMESTAMP`,
+		ON CONFLICT(path, code) DO UPDATE SET book_id = CASE WHEN excluded.book_id > 0 THEN excluded.book_id ELSE file_errors.book_id END, file_id = CASE WHEN excluded.file_id > 0 THEN excluded.file_id ELSE file_errors.file_id END, message = excluded.message,
+		job_id = CASE WHEN excluded.code = 'rar_chapter_warning' AND excluded.job_id = 0 THEN file_errors.job_id ELSE excluded.job_id END,
+		last_seen = CURRENT_TIMESTAMP`,
 		input.LibraryID, input.BookID, input.FileID, input.JobID, input.Path, string(input.Code), input.Message)
 	return err
 }
@@ -4668,9 +4699,12 @@ func (s *Store) ListFileErrors() ([]domain.FileError, error) {
 
 func (s *Store) ListFileErrorsByJob(jobID int64) ([]domain.FileError, error) {
 	query := `SELECT e.id, e.library_id, e.book_id, e.file_id, e.job_id, e.path, e.code, e.message, e.first_seen, e.last_seen,
-        CASE WHEN e.code IN ('empty_file','zero_filled_file','invalid_book_container','invalid_epub','archive_open_failed','archive_empty')
-         AND h.value IS NOT NULL AND COALESCE(json_extract(h.value,'$.code'),'') = '' THEN 1 ELSE 0 END
-        FROM file_errors e LEFT JOIN app_settings h ON h.key = 'book-file-health:' || COALESCE(NULLIF(e.book_id,0),(SELECT f.book_id FROM files f WHERE f.abs_path=e.path))`
+        CASE WHEN e.code = 'rar_chapter_warning' AND r.value IS NOT NULL AND NOT EXISTS
+          (SELECT 1 FROM json_each(r.value) AS chapter WHERE COALESCE(json_extract(chapter.value,'$.warning'),'') <> '') THEN 1
+          WHEN e.code IN (` + recoverableBookFileErrorCodesSQL + `)
+          AND h.value IS NOT NULL AND COALESCE(json_extract(h.value,'$.code'),'') = '' THEN 1 ELSE 0 END
+        FROM file_errors e LEFT JOIN app_settings h ON h.key = 'book-file-health:' || COALESCE(NULLIF(e.book_id,0),(SELECT f.book_id FROM files f WHERE f.abs_path=e.path))
+        LEFT JOIN app_settings r ON e.code = 'rar_chapter_warning' AND r.key = 'book-rar-chapters:' || e.book_id`
 	args := []any{}
 	if jobID > 0 {
 		query += ` WHERE e.job_id = ?`

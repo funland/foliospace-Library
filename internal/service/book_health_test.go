@@ -1,15 +1,19 @@
 package service
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
-	"foliospace-reader/internal/db"
-	"foliospace-reader/internal/domain"
-	"foliospace-reader/internal/store"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
+
+	"foliospace-reader/internal/db"
+	"foliospace-reader/internal/domain"
+	"foliospace-reader/internal/scanner"
+	"foliospace-reader/internal/store"
 )
 
 func TestBookValidationHidesRecentRetainsIdentityPrivateAndErrorHistory(t *testing.T) {
@@ -124,5 +128,103 @@ func TestValidationDoesNotClearUnsupportedFormatError(t *testing.T) {
 	history, e := st.ListFileErrors()
 	if e != nil || len(history) != 1 || history[0].Resolved {
 		t.Fatalf("unsupported format incorrectly recovered: %+v %v", history, e)
+	}
+}
+
+func TestSingleRARScanRecoversErrorAndPreservesUnrelatedState(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("..", "archive", "testdata", "rar", "Fixture RAR5.rar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, workers := range []int{1, 4} {
+		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+			conn, err := db.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			st := store.New(conn)
+			root := t.TempDir()
+			lib, err := st.CreateLibraryWithType("Comics", root, "comic")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(root, "Recover.CBR")
+			sibling := filepath.Join(root, "Unrelated.rar")
+			for _, path := range []string{target, sibling} {
+				if err := os.WriteFile(path, fixture, 0600); err != nil {
+					t.Fatal(err)
+				}
+				// Simulate persisted errors from the previous 1 GiB limit,
+				// before either archive could have a catalog row.
+				if err := st.RecordFileError(domain.FileErrorInput{LibraryID: lib.ID, Path: path, Code: "rar_limits", Message: "RAR archive exceeds the 1 GiB file limit."}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			directory := filepath.Join(root, "Empty.rar")
+			if err := os.Mkdir(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+			empty, err := st.UpsertSeries(lib.ID, "Empty directory", directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			missing := filepath.Join(root, "Failed hash.pdf")
+			if _, err := st.UpsertBasicBookFile(lib.ID, "Failed hash collection", ".", "Failed hash", "pdf", missing, filepath.Base(missing), 1, time.Now(), ".pdf"); err != nil {
+				t.Fatal(err)
+			}
+			file, err := st.FileIndexByPath(missing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.FailContentHash(file.File.ID, "Previous failure"); err != nil {
+				t.Fatal(err)
+			}
+			hashStatus := func(want string) {
+				t.Helper()
+				var status string
+				err := conn.QueryRow("SELECT content_hash_status FROM files WHERE id = ?", file.File.ID).Scan(&status)
+				if err != nil || status != want {
+					t.Fatalf("unrelated hash status = %q, %v, want %q", status, err, want)
+				}
+			}
+
+			svc := &Service{store: st}
+			scan := scanner.NewWithWorkerCount(st, func() int { return workers })
+			scan.SetCompletionHook(svc.handleCompletedScan)
+			job, err := scan.ScanLibraryPath(lib, target)
+			if err != nil || job.Status != "completed" || job.DiscoveredFiles != 1 || job.IndexedFiles != 1 || job.ErrorCount != 0 {
+				t.Fatalf("targeted RAR scan = %+v, %v", job, err)
+			}
+			index, err := st.FileIndexByPath(target)
+			if err != nil || index.PageCount != 3 || index.Book.FileErrorCode != "" {
+				t.Fatalf("recovered RAR index = %+v, %v", index, err)
+			}
+			history, err := st.ListFileErrors()
+			if err != nil || len(history) != 2 {
+				t.Fatalf("error history = %+v, %v", history, err)
+			}
+			for _, violation := range history {
+				if violation.Resolved != (violation.Path == target) {
+					t.Fatalf("unexpected error recovery state: %+v", violation)
+				}
+			}
+			if _, err := st.FileIndexByPath(sibling); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("sibling changed during targeted scan: %v", err)
+			}
+			if _, err := st.SeriesByID(empty.ID); err != nil {
+				t.Fatalf("unrelated empty series removed: %v", err)
+			}
+			hashStatus("failed")
+
+			job, err = scan.ScanLibraryPath(lib, directory)
+			if err != nil || job.Status != "completed" {
+				t.Fatalf("normal directory scan = %+v, %v", job, err)
+			}
+			if _, err := st.SeriesByID(empty.ID); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("normal scan did not clean empty series: %v", err)
+			}
+			hashStatus("pending")
+		})
 	}
 }

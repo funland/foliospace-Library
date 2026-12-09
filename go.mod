@@ -3,6 +3,7 @@ module foliospace-reader
 go 1.22
 
 require (
+	github.com/nwaples/rardecode/v2 v2.4.6
 	golang.org/x/image v0.20.0
 	golang.org/x/text v0.18.0
 	modernc.org/sqlite v1.30.2

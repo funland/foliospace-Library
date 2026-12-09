@@ -6,6 +6,8 @@ import (
 	"image"
 	"io"
 	"math"
+
+	"foliospace-reader/internal/imagecodec"
 )
 
 const (
@@ -28,15 +30,14 @@ func readBoundedImage(reader io.Reader, maxBytes int64) ([]byte, error) {
 }
 
 func decodeBoundedImage(data []byte, maxPixels int64) (image.Image, string, error) {
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	config, err := imagecodec.Inspect(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", err
 	}
 	if err := validateImageDimensions(config.Width, config.Height, maxPixels); err != nil {
-		return nil, format, err
+		return nil, config.Format, err
 	}
-	img, format, err := image.Decode(bytes.NewReader(data))
-	return img, format, err
+	return config.Decode(bytes.NewReader(data))
 }
 
 func validateImageDimensions(width int, height int, maxPixels int64) error {

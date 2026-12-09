@@ -31,7 +31,9 @@ func (s *Scanner) checkBookFile(library domain.Library, path string, info fs.Fil
 	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
 		return result, lookupErr
 	}
-	if issue != nil && info.Size() > 0 {
+	// RAR is also a general-purpose archive. Record failures in the scan
+	// diagnostics without creating a catalog entry for an unverified comic.
+	if issue != nil && info.Size() > 0 && !archive.IsRARFormat(ext) {
 		// Calibre sidecars remain usable even when the book bytes are damaged.
 		// Keep the existing merge rules protecting manual metadata and identity.
 		if resolver != nil {

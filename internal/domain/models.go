@@ -96,6 +96,7 @@ type Book struct {
 	Description            string    `json:"description,omitempty"`
 	BookType               string    `json:"bookType"`
 	Format                 string    `json:"format"`
+	SourceFormat           string    `json:"sourceFormat,omitempty"`
 	PageCount              int       `json:"pageCount"`
 	CoverStatus            string    `json:"coverStatus"`
 	ThumbnailStatus        string    `json:"thumbnailStatus"`
@@ -507,13 +508,14 @@ type VideoAsset struct {
 }
 
 type BookListOptions struct {
-	SeriesID  int64
-	Limit     int
-	Offset    int
-	Query     string
-	Sort      string
-	Direction string
-	Format    string
+	SeriesID            int64
+	Limit               int
+	Offset              int
+	Query               string
+	Sort                string
+	Direction           string
+	Format              string
+	LegacyReaderFormats bool
 }
 
 type BookListPage struct {
@@ -700,6 +702,13 @@ type Page struct {
 	PageKey string `json:"pageKey,omitempty"`
 }
 
+type ComicChapter struct {
+	Name       string `json:"name"`
+	StartIndex int    `json:"startIndex"`
+	PageCount  int    `json:"pageCount"`
+	Warning    string `json:"warning,omitempty"`
+}
+
 type EPUBManifest struct {
 	Title       string          `json:"title"`
 	Creator     string          `json:"creator"`
@@ -723,7 +732,8 @@ type EPUBTOCItem struct {
 }
 
 type ScanJob struct {
-	// Completion-only observation; deliberately not persisted in scan_jobs.
+	// Completion-only observations; deliberately not persisted in scan_jobs.
+	SingleRARBookFile    bool      `json:"-"`
 	GameFiles            int       `json:"-"`
 	ID                   int64     `json:"id"`
 	LibraryID            int64     `json:"libraryId"`

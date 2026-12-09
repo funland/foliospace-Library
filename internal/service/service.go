@@ -33,6 +33,7 @@ import (
 
 	"foliospace-reader/internal/archive"
 	"foliospace-reader/internal/domain"
+	"foliospace-reader/internal/imagecodec"
 	"foliospace-reader/internal/launchcatalog"
 	"foliospace-reader/internal/scanner"
 	"foliospace-reader/internal/store"
@@ -134,7 +135,8 @@ type ScanRequest struct {
 }
 
 type PageImageOptions struct {
-	MaxWidth int
+	MaxWidth        int
+	RARPageRevision *string
 }
 
 func New(store *store.Store) *Service {
@@ -2915,7 +2917,14 @@ func (s *Service) BookForProfile(id int64, profileID int64) (domain.Book, error)
 }
 
 func (s *Service) AnalyzeBook(id int64) ([]domain.Page, error) {
-	book, err := s.ValidateBookFile(id)
+	indexed, err := s.store.BookByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if archive.IsRARFormat(indexed.Format) {
+		return s.analyzeRARComicBook(indexed)
+	}
+	book, err := s.recordBookFileValidation(indexed, archive.ValidateBookFile(indexed.FilePath, filepath.Ext(indexed.FilePath)))
 	if err != nil {
 		return nil, err
 	}
@@ -2989,7 +2998,7 @@ func (s *Service) OpenPageWithOptions(bookID int64, pageIndex int, options PageI
 		}
 		return PageStream{Body: body, ContentType: contentType}, nil
 	}
-	body, contentType, err := archive.OpenPage(book.FilePath, pageIndex)
+	body, contentType, err := s.openComicPage(book, pageIndex, options.RARPageRevision)
 	if err != nil {
 		return PageStream{}, err
 	}
@@ -3008,12 +3017,12 @@ func (s *Service) downsamplePageStream(body io.ReadCloser, contentType string, m
 	if err != nil {
 		return PageStream{}, err
 	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	config, err := imagecodec.Inspect(bytes.NewReader(data))
 	if err != nil {
 		return PageStream{Body: io.NopCloser(bytes.NewReader(data)), ContentType: contentType}, nil
 	}
-	if format == "jpeg" && validateImageDimensions(config.Width, config.Height, maxDecodedImagePixels) != nil {
-		preview, err := renderLargeJPEGPreview(context.Background(), data, config, maxWidth)
+	if config.Format == "jpeg" && validateImageDimensions(config.Width, config.Height, maxDecodedImagePixels) != nil {
+		preview, err := renderLargeJPEGPreview(context.Background(), data, config.Config, maxWidth)
 		if err != nil {
 			return PageStream{}, err
 		}
@@ -3027,7 +3036,7 @@ func (s *Service) downsamplePageStream(body io.ReadCloser, contentType string, m
 	if err := validateImageDimensions(srcWidth, srcHeight, maxDecodedImagePixels); err != nil {
 		return PageStream{Body: io.NopCloser(bytes.NewReader(data)), ContentType: contentType}, nil
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return PageStream{Body: io.NopCloser(bytes.NewReader(data)), ContentType: contentType}, nil
 	}
@@ -3092,12 +3101,12 @@ func (s *Service) OpenCover(bookID int64) (PageStream, error) {
 			ContentType: "image/svg+xml; charset=utf-8",
 		}, nil
 	}
-	body, contentType, err := archive.OpenCover(book.FilePath)
+	body, contentType, err := s.openArchiveBookCover(book)
 	if err != nil {
 		return PageStream{}, err
 	}
 	if contentType == "image/jpeg" {
-		info, err := archive.CoverInfo(book.FilePath)
+		info, err := s.archiveBookCoverInfo(book)
 		if err == nil && needsLargeJPEGPreview(info.JPEGWidth, info.JPEGHeight) {
 			return s.downsamplePageStream(body, contentType, 1200)
 		}

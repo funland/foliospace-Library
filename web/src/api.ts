@@ -57,6 +57,7 @@ export type Book = {
   description?: string;
   bookType: "single_volume";
   format: string;
+  sourceFormat?: string;
   pageCount: number;
   coverStatus: string;
   coverUrl?: string;
@@ -445,6 +446,13 @@ export type Page = {
   displayUrl?: string;
 };
 
+export type ComicChapter = {
+  name: string;
+  startIndex: number;
+  pageCount: number;
+  warning?: string;
+};
+
 export type EpubManifest = {
   title: string;
   creator: string;
@@ -679,6 +687,10 @@ export async function request<T>(path: string, init?: RequestOptions): Promise<T
   return response.json() as Promise<T>;
 }
 
+function bookWithSourceFormat(book: Book): Book {
+  return book.sourceFormat ? { ...book, format: book.sourceFormat } : book;
+}
+
 export const api = {
   authStatus: (options?: RequestOptions) => request<AuthStatus>("/api/auth/status", options),
   authCheck: (token: string, options?: RequestOptions) =>
@@ -771,8 +783,16 @@ export const api = {
       body: JSON.stringify(preferences),
     }),
   clientInfo: (options?: RequestOptions) => request<ClientInfo>("/api/client/info", options),
-  clientHome: (limit = 12, options?: RequestOptions) =>
-    request<ClientHome>(`/api/client/home?limit=${limit}&includeCollections=false`, options),
+  clientHome: async (limit = 12, options?: RequestOptions) => {
+    const home = await request<ClientHome>(`/api/client/home?limit=${limit}&includeCollections=false`, options);
+    return {
+      ...home,
+      continueReading: home.continueReading.map(bookWithSourceFormat),
+      recentBooks: home.recentBooks.map(bookWithSourceFormat),
+      favoriteBooks: home.favoriteBooks.map(bookWithSourceFormat),
+      wantToRead: home.wantToRead.map(bookWithSourceFormat),
+    };
+  },
   libraries: (options?: RequestOptions) => request<Library[]>("/api/libraries", options),
   createLibrary: (name: string, rootPath: string, assetType = "mixed", excludePatterns: string[] = []) =>
     request<Library>("/api/libraries", {
@@ -820,14 +840,17 @@ export const api = {
     if (options.direction) params.set("direction", options.direction);
     return request<CollectionListPage>(`/api/collections?${params.toString()}`, requestOptions);
   },
-  books: (seriesId: number) => request<Book[]>(`/api/collections/${seriesId}/volumes`),
+  books: async (seriesId: number) => {
+    const books = await request<Book[]>(`/api/collections/${seriesId}/volumes`);
+    return books.map(bookWithSourceFormat);
+  },
   collectionAssets: (seriesId: number) => request<CollectionAssets>(`/api/collections/${seriesId}/assets`),
   collectionPrivateState: (seriesId: number, state: CollectionPrivateState) =>
     request<Series>(`/api/collections/${seriesId}/private-state`, {
       method: "PUT",
       body: JSON.stringify(state),
     }),
-  booksPage: (seriesId: number, options: BookListOptions) => {
+  booksPage: async (seriesId: number, options: BookListOptions) => {
     const params = new URLSearchParams();
     if (options.format) params.set("format", options.format);
     if (options.limit) params.set("limit", String(options.limit));
@@ -835,7 +858,8 @@ export const api = {
     if (options.q) params.set("q", options.q);
     if (options.sort) params.set("sort", options.sort);
     if (options.direction) params.set("direction", options.direction);
-    return request<BookListPage>(`/api/collections/${seriesId}/volumes?${params.toString()}`);
+    const page = await request<BookListPage>(`/api/collections/${seriesId}/volumes?${params.toString()}`);
+    return { ...page, items: page.items.map(bookWithSourceFormat) };
   },
   continueReading: () => request<Book[]>("/api/books/continue-reading?limit=12"),
   recentBooks: () => request<Book[]>("/api/books/recent?limit=12"),
@@ -892,6 +916,7 @@ export const api = {
   search: (q: string, limit = 12) =>
     request<SearchResponse>(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   pages: (bookId: number) => request<Page[]>(`/api/books/${bookId}/pages`),
+  comicChapters: (bookId: number) => request<ComicChapter[]>(`/api/books/${bookId}/chapters`),
   epubManifest: (bookId: number) => request<EpubManifest>(`/api/books/${bookId}/epub/manifest`),
   jobs: (options?: RequestOptions) => request<ScanJob[]>("/api/jobs", options),
   jobEvents: (jobId: number) => request<JobEvent[]>(`/api/jobs/${jobId}/events`),
