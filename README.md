@@ -8,9 +8,13 @@ Reader, Player, and SpatialEMU provide the reading, viewing, and retro gaming ex
 
 **Other clients are welcome.** Build your own reader, catalog browser, game frontend, or media client using the [stable Client API v1](docs/api/client-v1.md#external-client-quick-start). Keep feature discovery and compatibility checks in your client; Library is a shared content service, not a full Plex, Jellyfin, or Immich replacement.
 
-Current release: [`1.12.4`](https://github.com/funland/foliospace-Library/releases/tag/v1.12.4), with standalone MCP `1.04`.
+Current release: [`1.15`](https://github.com/funland/foliospace-Library/releases/tag/v1.15), with standalone MCP `1.04`.
 
-## What's new in 1.12.4 — Nintendo Switch catalog
+## What's new in 1.15 — Comic page jumps and RAR/CBR
+
+Enter a page number in the web comic reader to jump in single-page, double-page, or Webtoon mode. Scan single-volume RAR and CBR comics with images or one level of ZIP/CBZ chapters. [1.15 release notes](docs/releases/1.15.md)
+
+## Release 1.12.4 — Nintendo Switch catalog
 
 Scan a game library or its Switch folder to discover and download original NSP, XCI, and NRO files, with adjacent same-name artwork. Switch entries are available for catalog browsing and download. [1.12.4 release notes](docs/releases/1.12.4.md)
 
@@ -665,7 +669,7 @@ an access key and lets you choose a container path such as `/library`, `/books`,
 The default deployment currently pins this image:
 
 ```bash
-docker pull funland/foliospace-library:1.12.4
+docker pull funland/foliospace-library:1.15
 ```
 
 To upgrade later, change `FOLIOSPACE_IMAGE` in `.env`, then run:
@@ -707,7 +711,7 @@ docker run -p 8080:8080 \
   -v /volume2/GameROMS:/games:ro \
   -v /volume2/MovieCollection/Movies:/videos:ro \
   -e FOLIOSPACE_DIRECTORY_ROOTS=/library,/books,/games,/videos \
-  funland/foliospace-library:1.12.4
+  funland/foliospace-library:1.15
 ```
 
 If a directory is missing from the setup page, add its Docker volume mapping
@@ -729,11 +733,11 @@ Docker Hub releases are built by GitHub Actions from Git tags. Configure these r
 Then create and push a version tag:
 
 ```bash
-git tag v1.12.4
-git push github v1.12.4
+git tag v1.15
+git push github v1.15
 ```
 
-The workflow builds `linux/amd64` and `linux/arm64` images, then pushes `funland/foliospace-library:1.12.4` and `funland/foliospace-library:latest`.
+The workflow builds `linux/amd64` and `linux/arm64` images, then pushes `funland/foliospace-library:1.15` and `funland/foliospace-library:latest`.
 
 ## Current MVP Support
 

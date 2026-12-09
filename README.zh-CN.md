@@ -8,7 +8,11 @@ FolioSpace Library 是串联 **FolioSpace Reader、FolioLume Player、SpatialEMU
 
 **欢迎其他客户端接入。** 你可以用 [Client API v1](docs/api/client-v1.md#external-client-quick-start) 开发阅读器、目录浏览器、游戏前端或媒体客户端。已有接口保持稳定兼容，新增字段按能力发现处理；具体互通仍需验证实际客户端与媒体。
 
-当前版本：[Library 1.12.4](https://github.com/funland/foliospace-Library/releases/tag/v1.12.4)，独立 MCP 版本为 **1.04**。完整开发说明、环境配置与历史版本记录见 [英文 README](README.md)。
+当前版本：[Library 1.15](https://github.com/funland/foliospace-Library/releases/tag/v1.15)，独立 MCP 版本为 **1.04**。完整开发说明、环境配置与历史版本记录见 [英文 README](README.md)。
+
+## 1.15 漫画页码跳转与 RAR／CBR
+
+网页漫画支持直接输入页码，适用于单页、双页和条漫。扫描可识别单卷 RAR／CBR 漫画及其内嵌的一层 ZIP／CBZ 章节。[1.15 发布说明](docs/releases/1.15.md)
 
 ## 1.12.4 Nintendo Switch 入库
 

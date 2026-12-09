@@ -28,6 +28,8 @@ COPY --from=go-build /out/foliospace-library /app/foliospace-library
 COPY --from=go-build /out/foliospace-mame-content-registry /app/foliospace-mame-content-registry
 COPY --from=go-build /out/foliospace-rebuild-launch-profiles /app/foliospace-rebuild-launch-profiles
 COPY --from=web-build /src/web/dist /app/web/dist
+COPY LICENSE NOTICE licenses/rardecode-v2.LICENSE /app/licenses/
+COPY internal/imagecodec/jpegcompat/LICENSE /app/licenses/go-jpeg.LICENSE
 COPY scripts/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN mkdir -p /config /library && chown -R foliospace:foliospace /config /app
 EXPOSE 8080
