@@ -27,26 +27,32 @@ import (
 )
 
 type Server struct {
-	service           *service.Service
-	static            http.Handler
-	options           Options
-	thumbnailRequests chan struct{}
+	service             *service.Service
+	static              http.Handler
+	options             Options
+	thumbnailRequests   chan struct{}
+	cloudCatalogIO      chan struct{}
+	cloudCatalogInvites catalogInvites
 }
 
 type Options struct {
 	APIToken                  string
 	DisableGameLaunchResolver bool
+	EnableCloudCatalogSync    bool
 }
 
 const authCookieName = "foliospace_api_token"
-const serviceVersion = "1.15"
+const serviceVersion = "1.16"
 
 func New(service *service.Service, static http.Handler) *Server {
 	return NewWithOptions(service, static, Options{})
 }
 
 func NewWithOptions(service *service.Service, static http.Handler, options Options) *Server {
-	return &Server{service: service, static: static, options: options, thumbnailRequests: make(chan struct{}, 8)}
+	return &Server{
+		service: service, static: static, options: options,
+		thumbnailRequests: make(chan struct{}, 8), cloudCatalogIO: make(chan struct{}, 1),
+	}
 }
 
 func (s *Server) Routes() http.Handler {
@@ -123,6 +129,15 @@ func (s *Server) Routes() http.Handler {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Handle the private catalog namespace before ServeMux can redirect a
+		// malformed path and reflect an accidental query into Location.
+		if isCloudCatalogRequest(r.URL.Path) {
+			w.Header().Set("Cache-Control", "no-store")
+			if s.authorizeAPI(w, r) {
+				s.handleCloudCatalogCollection(w, r)
+			}
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") || s.isPublicAuthPath(r.URL.Path) || s.authorizeAPI(w, r) {
 			next.ServeHTTP(w, r)
 		}
@@ -489,6 +504,8 @@ func (s *Server) handleClientInfo(w http.ResponseWriter, r *http.Request) {
 		},
 		Capabilities: clientCapabilities{
 			CatalogSearchV1:            true,
+			CloudCatalogSyncV1:         s.cloudCatalogEnabled(),
+			CloudCatalogShortPairingV1: s.cloudCatalogEnabled(),
 			StoredDiagnosticsV1:        true,
 			VideoMetadataWorkflowV1:    true,
 			ClientHome:                 true,
@@ -1481,7 +1498,7 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if token := s.requestToken(r); token != "" {
-		if r.URL.Query().Get("access_token") != "" {
+		if !isCloudCatalogRequest(r.URL.Path) && r.URL.Query().Get("access_token") != "" {
 			s.setAuthCookie(w, token)
 		}
 		return true
@@ -1499,8 +1516,10 @@ func (s *Server) requestToken(r *http.Request) string {
 	if token := bearerToken(r.Header.Get("Authorization")); s.validToken(token) {
 		return token
 	}
-	if token := r.URL.Query().Get("access_token"); s.validToken(token) {
-		return token
+	if !isCloudCatalogRequest(r.URL.Path) {
+		if token := r.URL.Query().Get("access_token"); s.validToken(token) {
+			return token
+		}
 	}
 	cookie, err := r.Cookie(authCookieName)
 	if err == nil && s.validToken(cookie.Value) {
@@ -2601,6 +2620,8 @@ type clientInfoResponse struct {
 
 type clientCapabilities struct {
 	CatalogSearchV1            bool `json:"catalogSearchV1"`
+	CloudCatalogSyncV1         bool `json:"cloudCatalogSyncV1,omitempty"`
+	CloudCatalogShortPairingV1 bool `json:"cloudCatalogShortPairingV1,omitempty"`
 	StoredDiagnosticsV1        bool `json:"storedDiagnosticsV1"`
 	VideoMetadataWorkflowV1    bool `json:"videoMetadataWorkflowV1"`
 	VideoLibraryV1             bool `json:"videoLibraryV1"`

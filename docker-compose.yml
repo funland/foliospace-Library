@@ -1,6 +1,6 @@
 services:
   foliospace-library:
-    image: ${FOLIOSPACE_IMAGE:-funland/foliospace-library:1.15}
+    image: ${FOLIOSPACE_IMAGE:-funland/foliospace-library:1.16}
     container_name: ${FOLIOSPACE_CONTAINER_NAME:-foliospace-library}
     restart: unless-stopped
     init: true
@@ -35,6 +35,7 @@ services:
       FOLIOSPACE_DIRECTORY_ROOTS: "/library,/books,/games,/videos"
       FOLIOSPACE_ADDR: ":8080"
       FOLIOSPACE_API_TOKEN: ${FOLIOSPACE_API_TOKEN:-}
+      FOLIOSPACE_CLOUD_CATALOG_SYNC: ${FOLIOSPACE_CLOUD_CATALOG_SYNC:-false}
       FOLIOSPACE_SCAN_WORKERS: ${FOLIOSPACE_SCAN_WORKERS:-2}
       FOLIOSPACE_MEMORY_LIMIT_MB: ${FOLIOSPACE_MEMORY_LIMIT_MB:-768}
       FOLIOSPACE_VIDEO_METADATA_PROVIDER: ${FOLIOSPACE_VIDEO_METADATA_PROVIDER:-}

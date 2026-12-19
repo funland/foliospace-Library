@@ -41,6 +41,7 @@ func main() {
 	api := httpapi.NewWithOptions(appService, http.FileServer(http.Dir("web/dist")), httpapi.Options{
 		APIToken:                  cfg.APIToken,
 		DisableGameLaunchResolver: cfg.DisableGameLaunchResolver,
+		EnableCloudCatalogSync:    cfg.EnableCloudCatalogSync,
 	})
 
 	server := &http.Server{

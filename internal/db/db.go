@@ -55,6 +55,12 @@ func Migrate(conn *sql.DB) error {
 			value TEXT NOT NULL,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS cloud_catalog_collections (
+			collection_id TEXT PRIMARY KEY NOT NULL,
+			key_digest BLOB NOT NULL CHECK (typeof(key_digest) = 'blob' AND length(key_digest) = 32),
+			etag TEXT NOT NULL,
+			payload BLOB NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS profiles (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,

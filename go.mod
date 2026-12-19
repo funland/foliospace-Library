@@ -3,6 +3,7 @@ module foliospace-reader
 go 1.22
 
 require (
+	github.com/google/uuid v1.6.0
 	github.com/nwaples/rardecode/v2 v2.4.6
 	golang.org/x/image v0.20.0
 	golang.org/x/text v0.18.0
@@ -11,7 +12,6 @@ require (
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v0.1.9 // indirect

@@ -12,6 +12,7 @@ type Config struct {
 	APIToken                  string
 	MemoryLimitMB             int
 	DisableGameLaunchResolver bool
+	EnableCloudCatalogSync    bool
 }
 
 func Load() Config {
@@ -22,6 +23,7 @@ func Load() Config {
 		APIToken:                  os.Getenv("FOLIOSPACE_API_TOKEN"),
 		MemoryLimitMB:             envIntOr("FOLIOSPACE_MEMORY_LIMIT_MB", 768),
 		DisableGameLaunchResolver: envBoolOr("FOLIOSPACE_DISABLE_GAME_LAUNCH_RESOLVER", true),
+		EnableCloudCatalogSync:    envBoolOr("FOLIOSPACE_CLOUD_CATALOG_SYNC", false),
 	}
 }
 
