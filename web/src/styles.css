@@ -665,6 +665,7 @@ button:hover {
 .libraryDirectory {
   grid-column: 1 / -1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -675,15 +676,70 @@ button:hover {
 
 .libraryRows {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 0 18px;
-  max-height: min(460px, 42vh);
-  overflow: auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.libraryCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d9e0e3;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.libraryCardHeader {
+  display: grid;
+  gap: 4px;
+}
+
+.libraryCardHeader h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.libraryCard small {
+  display: block;
+  color: #647177;
+}
+
+.libraryCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.libraryCard button {
+  max-width: 100%;
+  min-height: 36px;
+  padding-block: 5px;
+}
+
+.libraryOwnership {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.libraryOwnershipResult {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding-top: 8px;
   border-top: 1px solid #eef2f3;
 }
 
-.libraryRows .row {
-  min-height: 46px;
+.libraryOwnershipResult ul {
+  margin: 6px 0 0;
+  padding-inline-start: 1.25em;
+}
+
+.libraryDashboard .comicRules > select {
+  max-width: 100%;
 }
 
 .collectionPanel {
@@ -1323,14 +1379,15 @@ h1 {
 .libraryForm input,
 .libraryForm select,
 .libraryForm textarea,
-.libraryExcludeEditor input {
+.libraryExcludeEditor textarea {
   min-width: 0;
   border: 1px solid #ccd4d8;
   border-radius: 6px;
   padding: 8px 9px;
 }
 
-.libraryForm textarea {
+.libraryForm textarea,
+.libraryExcludeEditor textarea {
   resize: vertical;
 }
 
@@ -1351,8 +1408,12 @@ h1 {
 .libraryExcludeEditor {
   display: grid;
   gap: 4px;
-  margin-top: 8px;
   font-size: 12px;
+}
+
+.libraryExcludeEditor textarea {
+  width: 100%;
+  font-size: 13px;
 }
 
 .libraryPathInput {
@@ -3390,23 +3451,12 @@ button.danger:hover {
 
 @media (max-width: 1100px) {
   .quickShelfPanel,
-  .libraryForm,
-  .libraryRows,
-  .libraryRows .row {
+  .libraryForm {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .quickShelfDivider {
     display: none;
-  }
-
-  .libraryRows .row strong,
-  .libraryRows .row small {
-    overflow-wrap: anywhere;
-  }
-
-  .libraryRows .rowActions {
-    flex-wrap: wrap;
   }
 }
 
@@ -3556,37 +3606,6 @@ button.danger:hover {
   .coverWallHeader h1,
   .catalogHeader h1 {
     font-size: 16px;
-  }
-
-  .libraryRows {
-    grid-template-columns: 1fr;
-    max-height: 230px;
-  }
-
-  .libraryRows .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 10px;
-    min-height: 62px;
-    padding: 10px 0;
-  }
-
-  .libraryRows .row strong,
-  .libraryRows .row small {
-    overflow-wrap: anywhere;
-    word-break: break-word;
-  }
-
-  .libraryRows .rowActions {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
-    gap: 6px;
-  }
-
-  .libraryRows .rowActions button {
-    min-height: 32px;
-    padding-inline: 9px;
-    font-size: 12px;
   }
 
   .row,

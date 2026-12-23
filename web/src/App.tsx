@@ -3089,26 +3089,27 @@ export function App() {
               </form>
               <div className="libraryRows">
                 {libraries.map((library) => (
-                  <div className="row" key={library.id}>
-                    <div>
-                      <strong>{displayText(library.name)}</strong>
+                  <article className="libraryCard" key={library.id} aria-labelledby={`library-name-${library.id}`}>
+                    <header className="libraryCardHeader">
+                      <h2 id={`library-name-${library.id}`}>{displayText(library.name)}</h2>
                       <small>{library.rootPath} · {libraryAssetTypeLabel(library.assetType, t)}</small>
-                      <label className="libraryExcludeEditor">
-                        <span>{t.excludePatterns}</span>
-                        <input
-                          value={libraryExcludeDrafts[library.id] ?? ""}
-                          onChange={(event) => setLibraryExcludeDrafts((drafts) => ({ ...drafts, [library.id]: event.target.value }))}
-                          placeholder={t.excludePatternsInlinePlaceholder}
-                        />
-                      </label>
-                      <LibraryOwnershipPreview library={library} libraries={libraries} locale={locale} />
-                    </div>
-                    <div className="rowActions">
+                    </header>
+                    <label className="libraryExcludeEditor">
+                      <span>{t.excludePatterns}</span>
+                      <textarea
+                        value={libraryExcludeDrafts[library.id] ?? ""}
+                        onChange={(event) => setLibraryExcludeDrafts((drafts) => ({ ...drafts, [library.id]: event.target.value }))}
+                        placeholder={t.excludePatternsInlinePlaceholder}
+                        rows={3}
+                      />
+                    </label>
+                    <div className="libraryCardActions">
                       <button onClick={() => scan(library)}>{t.scan}</button>
                       <button onClick={() => saveLibraryExcludes(library)}>{t.saveExcludes}</button>
                       <button className="danger" onClick={() => deleteLibrary(library)}>{t.delete}</button>
                     </div>
-                  </div>
+                    <LibraryOwnershipPreview library={library} libraries={libraries} locale={locale} />
+                  </article>
                 ))}
               </div>
             </section>
@@ -4502,10 +4503,10 @@ function LibraryOwnershipPreview({ library, libraries, locale }: { library: Libr
     }
   }
   const name = (id: number) => displayText(libraries.find(item => item.id === id)?.name) || `#${id}`;
-  return <div>
+  return <div className="libraryOwnership">
     <button type="button" disabled={busy} onClick={() => void inspect()}>{busy ? copy.loading : copy.preview}</button>
     {error && <small role="alert">{error}</small>}
-    {preview && <div role="status">
+    {preview && <div className="libraryOwnershipResult" role="status">
       <small>{copy.hint}</small>
       <strong>{copy.conflicts}: {preview.conflictingRecords}</strong>
       <details><summary>{copy.excluded} ({preview.excludedRoots.length})</summary>
