@@ -9,10 +9,13 @@ import (
 	"io"
 	"os/exec"
 	"time"
+
+	"foliospace-reader/internal/imagecodec"
 )
 
 const (
 	maxLargeJPEGSourcePixels  int64 = 64_000_000
+	maxLargeJPEGSourceEdge          = 65_535 // JPEG SOF dimensions are unsigned 16-bit.
 	maxLargeJPEGPreviewPixels       = 8_000_000
 	maxLargeJPEGPreviewBytes        = 8 << 20
 	largeJPEGPreviewTimeout         = 12 * time.Second
@@ -25,8 +28,15 @@ const (
 var largeJPEGPreviewSlots = make(chan struct{}, 1)
 
 func needsLargeJPEGPreview(width, height int) bool {
-	return validateImageDimensions(width, height, maxLargeJPEGSourcePixels) == nil &&
-		int64(width)*int64(height) > maxDecodedImagePixels
+	// The normal decoder still rejects an edge over 32,768 and >36 MP.
+	// Only the isolated, single-slot, low-resolution JPEG decoder may
+	// accept a longer source edge, with its existing 64 MP input ceiling.
+	if width <= 0 || height <= 0 || width > maxLargeJPEGSourceEdge || height > maxLargeJPEGSourceEdge {
+		return false
+	}
+	pixels := int64(width) * int64(height)
+	return pixels <= maxLargeJPEGSourcePixels &&
+		(width > maxImageDimension || height > maxImageDimension || pixels > maxDecodedImagePixels)
 }
 
 func renderLargeJPEGPreview(ctx context.Context, data []byte, source image.Config, requestedWidth int) ([]byte, error) {
@@ -48,8 +58,7 @@ func renderLargeJPEGPreview(ctx context.Context, data []byte, source image.Confi
 		lowres = "2"
 		maxWidth = (source.Width + 3) / 4
 	}
-	width := boundedOutputWidth(min(requestedWidth, maxWidth), source.Width, source.Height, maxLargeJPEGPreviewPixels)
-	height := max(1, source.Height*width/source.Width)
+	width, height := largeJPEGPreviewDimensions(source, min(requestedWidth, maxWidth))
 	if err := validateImageDimensions(width, height, maxLargeJPEGPreviewPixels); err != nil {
 		return nil, err
 	}
@@ -80,6 +89,20 @@ func renderLargeJPEGPreview(ctx context.Context, data []byte, source image.Confi
 	return result, nil
 }
 
+// Bound both output edges as well as the pixel count. A 1-pixel wide
+// image can only be represented approximately when its aspect exceeds the
+// maximum output edge; keep it one pixel wide rather than allocate a tall frame.
+func largeJPEGPreviewDimensions(source image.Config, requestedWidth int) (int, int) {
+	if source.Width <= 0 || source.Height <= 0 {
+		return 1, 1
+	}
+	width := boundedOutputWidth(min(requestedWidth, maxImageDimension), source.Width, source.Height, maxLargeJPEGPreviewPixels)
+	maxWidthForHeight := int(int64(source.Width) * int64(maxImageDimension) / int64(source.Height))
+	width = max(1, min(width, maxWidthForHeight))
+	height := max(1, min(maxImageDimension, int(int64(source.Height)*int64(width)/int64(source.Width))))
+	return width, height
+}
+
 type previewBuffer struct {
 	data bytes.Buffer
 }
@@ -92,17 +115,20 @@ func (buffer *previewBuffer) Write(data []byte) (int, error) {
 }
 
 func decodeThumbnailSource(ctx context.Context, data []byte) (image.Image, error) {
-	img, format, err := decodeBoundedImage(data, maxDecodedImagePixels)
-	if err == nil || format != "jpeg" {
-		return img, err
-	}
-	config, configErr := jpeg.DecodeConfig(bytes.NewReader(data))
-	if configErr != nil || !needsLargeJPEGPreview(config.Width, config.Height) {
-		return nil, err
-	}
-	preview, err := renderLargeJPEGPreview(ctx, data, config, 1024)
+	config, err := imagecodec.Inspect(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	return jpeg.Decode(bytes.NewReader(preview))
+	if config.Format == "jpeg" && needsLargeJPEGPreview(config.Width, config.Height) {
+		preview, err := renderLargeJPEGPreview(ctx, data, config.Config, 1024)
+		if err != nil {
+			return nil, err
+		}
+		return jpeg.Decode(bytes.NewReader(preview))
+	}
+	if err := validateImageDimensions(config.Width, config.Height, maxDecodedImagePixels); err != nil {
+		return nil, err
+	}
+	img, _, err := config.Decode(bytes.NewReader(data))
+	return img, err
 }
