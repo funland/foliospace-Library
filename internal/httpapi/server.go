@@ -3652,5 +3652,5 @@ func bookArtworkRevision(book domain.Book) string {
 	if book.UpdatedAt.IsZero() {
 		return ""
 	}
-	return fmt.Sprintf("&r=%d", book.UpdatedAt.UnixNano())
+	return fmt.Sprintf("&r=%d", book.UpdatedAt.UnixNano()) + book.ArtworkSuffix
 }

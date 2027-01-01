@@ -3107,7 +3107,7 @@ func (s *Service) OpenCover(bookID int64) (PageStream, error) {
 	}
 	if contentType == "image/jpeg" {
 		info, err := s.archiveBookCoverInfo(book)
-		if err == nil && needsLargeJPEGPreview(info.JPEGWidth, info.JPEGHeight) {
+		if err == nil && needsBoundedJPEG(info.JPEGWidth, info.JPEGHeight) {
 			return s.downsamplePageStream(body, contentType, 1200)
 		}
 	}

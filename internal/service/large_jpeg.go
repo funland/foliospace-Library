@@ -40,7 +40,8 @@ func needsLargeJPEGPreview(width, height int) bool {
 }
 
 func renderLargeJPEGPreview(ctx context.Context, data []byte, source image.Config, requestedWidth int) ([]byte, error) {
-	if !needsLargeJPEGPreview(source.Width, source.Height) || len(data) > maxPageTransformSourceBytes {
+	strip := isStripSize(source.Width, source.Height)
+	if len(data) > maxPageTransformSourceBytes || (!strip && !needsLargeJPEGPreview(source.Width, source.Height)) {
 		return nil, fmt.Errorf("JPEG is outside the large preview limits")
 	}
 	ctx, cancel := context.WithTimeout(ctx, largeJPEGPreviewTimeout)
@@ -52,9 +53,16 @@ func renderLargeJPEGPreview(ctx context.Context, data []byte, source image.Confi
 		return nil, ctx.Err()
 	}
 
+	pixelLimit := maxLargeJPEGSourcePixels
+	if strip {
+		if !baselineStrip(data, source) {
+			return nil, fmt.Errorf("oversized strip requires a single baseline JPEG scan")
+		}
+		pixelLimit = maxStripJPEGSourcePixels
+	}
 	lowres := "1"
 	maxWidth := (source.Width + 1) / 2
-	if requestedWidth <= (source.Width+3)/4 {
+	if strip || requestedWidth <= (source.Width+3)/4 {
 		lowres = "2"
 		maxWidth = (source.Width + 3) / 4
 	}
@@ -66,7 +74,7 @@ func renderLargeJPEGPreview(ctx context.Context, data []byte, source image.Confi
 		"-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
 		"-max_alloc", "134217728", "-protocol_whitelist", "pipe",
 		"-f", "image2pipe", "-c:v", "mjpeg", "-threads", "1",
-		"-lowres", lowres, "-max_pixels", fmt.Sprint(maxLargeJPEGSourcePixels),
+		"-lowres", lowres, "-max_pixels", fmt.Sprint(pixelLimit),
 		"-err_detect", "explode", "-noautorotate", "-i", "pipe:0",
 		"-map", "0:v:0", "-frames:v", "1", "-filter_threads", "1",
 		"-vf", fmt.Sprintf("scale=%d:%d:flags=area,setsar=1", width, height),
@@ -119,7 +127,7 @@ func decodeThumbnailSource(ctx context.Context, data []byte) (image.Image, error
 	if err != nil {
 		return nil, err
 	}
-	if config.Format == "jpeg" && needsLargeJPEGPreview(config.Width, config.Height) {
+	if config.Format == "jpeg" && needsBoundedJPEG(config.Width, config.Height) {
 		preview, err := renderLargeJPEGPreview(ctx, data, config.Config, 1024)
 		if err != nil {
 			return nil, err

@@ -4973,6 +4973,7 @@ func scanBook(row scanner) (domain.Book, error) {
 		&book.Summary,
 		&book.FileErrorCode,
 		&book.FileErrorMessage,
+		&book.ArtworkSuffix,
 	); err != nil {
 		return book, err
 	}
@@ -5053,7 +5054,7 @@ func bookSelectSQL(profileID int64) string {
 					WHEN COALESCE(b.tags, '') <> '' AND COALESCE(ps.tags, '') <> '' THEN ',' || COALESCE(ps.tags, '')
 					ELSE COALESCE(ps.tags, '')
 				END, ','),
-			COALESCE(ps.summary, ''), COALESCE(json_extract(fh.value, '$.code'), ''), COALESCE(json_extract(fh.value, '$.message'), '')
+			COALESCE(ps.summary, ''), COALESCE(json_extract(fh.value, '$.code'), ''), COALESCE(json_extract(fh.value, '$.message'), ''), ` + artworkSuffixSQL + `
 		FROM books b
 		JOIN series s ON s.id = b.series_id
 		LEFT JOIN files f ON f.book_id = b.id

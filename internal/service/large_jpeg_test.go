@@ -34,6 +34,162 @@ func TestDownsampleAsymmetricProgressiveJPEG(t *testing.T) {
 	}
 }
 
+func TestSingleScanStripGuard(t *testing.T) {
+	cfg := image.Config{Width: 3200, Height: 56000}
+	good := []byte{0xff, 0xd8, 0xff, 0xe1, 0, 4, 0xff, 0xc2, 0xff, 0xc0, 0, 11, 8, 0xda, 0xc0, 12, 128, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 17, 0xff, 0, 0xff, 0xd0, 23, 0xff, 0xd9}
+	if !isStripSize(3840, 56020) || !isStripSize(3840, 22092) || !isStripSize(56020, 3840) {
+		t.Fatal("wide strip refused")
+	}
+	if !baselineStrip(good, cfg) {
+		t.Fatal("valid layout refused")
+	}
+	for _, bad := range []int{0, 3, 5, 9, 12, 13, 16, 19, 22, 25, 29, 33, 38} {
+		data := bytes.Clone(good)
+		data[bad] = 0xc2
+		if baselineStrip(data, cfg) {
+			t.Fatalf("accepted malformed marker at %d", bad)
+		}
+	}
+	for n := 0; n < len(good); n++ {
+		if baselineStrip(good[:n], cfg) {
+			t.Fatalf("accepted prefix %d", n)
+		}
+	}
+	if baselineStrip(append(bytes.Clone(good), good...), cfg) {
+		t.Fatal("multiple images")
+	}
+	for _, pair := range [][2]int{{3841, 56000}, {3840, 56251}, {3840, 18000}, {8001, 8001}, {3200, 20000}, {65535, 65535}, {0, 56000}} {
+		if isStripSize(pair[0], pair[1]) {
+			t.Fatalf("strip bounds %v", pair)
+		}
+	}
+}
+
+func TestStripComicDisplayAndCover(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, tallJPEGFixture{image.Rect(0, 0, 3200, 56000)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	source := encoded.Bytes()
+	if _, _, err := decodeBoundedImage(source, maxDecodedImagePixels); err == nil {
+		t.Fatal("full decode")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "synthetic-strip.zip")
+	if err := makeZipBytesAt(path, map[string][]byte{"001.jpg": source}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbConn, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbConn.Close()
+	st := store.New(dbConn)
+	lib, err := st.CreateLibrary("Strips", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	series, err := st.UpsertSeries(lib.ID, "Test", "Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := st.UpsertBook(series.ID, "Test", "zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.UpsertFile(book.ID, lib.ID, path, filepath.Base(path), info.Size(), info.ModTime(), ".zip"); err != nil {
+		t.Fatal(err)
+	}
+	book, err = st.BookByID(book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithConfig(st, t.TempDir())
+	svc.PauseThumbnailWorker()
+	original, err := svc.OpenPage(book.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(original.Body)
+	original.Body.Close()
+	if err != nil || !bytes.Equal(source, raw) {
+		t.Fatal("changed original")
+	}
+	check := func(s PageStream, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Body.Close()
+		im, err := jpeg.Decode(s.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, h := im.Bounds().Dx(), im.Bounds().Dy()
+		if w < 660 || h < 11550 || w*h > maxLargeJPEGPreviewPixels {
+			t.Fatalf("preview %dx%d", w, h)
+		}
+		for i := 0; i < 3; i++ {
+			r, g, b, _ := im.At(w/2, h*(2*i+1)/6).RGBA()
+			if (i == 0 && r <= max(g, b)) || (i == 1 && g <= max(r, b)) || (i == 2 && b <= max(r, g)) {
+				t.Fatalf("missing stripe %d", i)
+			}
+		}
+		t.Logf("source 3200x56000 -> %dx%d, all stripes", w, h)
+	}
+	check(svc.OpenPageWithOptions(book.ID, 0, PageImageOptions{MaxWidth: 1200}))
+	check(svc.OpenCover(book.ID))
+	old, err := svc.bookThumbnailCacheKeyWithMarker(book, "small", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPath, err := svc.bookThumbnailCachePath(book.ID, "small", old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(oldPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(oldPath, []byte("old placeholder"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := svc.OpenBookThumbnail(book.ID, "small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending.Body.Close()
+	if pending.SourceFallback || !strings.HasPrefix(svc.bookThumbnailSourceCacheMarker(book), stripJPEGMarker) {
+		t.Fatal("unsafe fallback")
+	}
+	svc.ResumeThumbnailWorker()
+	if err = svc.ProcessNextThumbnailJobForTest(); err != nil {
+		t.Fatal(err)
+	}
+	hit, err := svc.OpenBookThumbnail(book.ID, "small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hit.Body.Close()
+	im, err := jpeg.Decode(hit.Body)
+	if err != nil || !hit.CacheHit || hit.StaleFallback || hit.GenericFallback || hit.ETag == old || im.Bounds().Dx() != 320 {
+		t.Fatalf("thumbnail miss: %v", err)
+	}
+	assertCenterColorNear(t, im, color.RGBA{30, 160, 70, 255})
+	reloaded, err := st.BookByID(book.ID)
+	rev := st.BookArtworkRevisions([]int64{book.ID})[book.ID]
+	if err != nil || book.ArtworkSuffix != "" || reloaded.ArtworkSuffix != "&art="+hit.ETag ||
+		!strings.HasSuffix(rev, reloaded.ArtworkSuffix) || !reloaded.UpdatedAt.Equal(book.UpdatedAt) {
+		t.Fatalf("artwork-only revision: %q, %q, %v", reloaded.ArtworkSuffix, rev, err)
+	}
+}
+
 func TestLargeJPEGPreviewLimits(t *testing.T) {
 	for _, tt := range []struct {
 		width, height int

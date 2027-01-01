@@ -22,6 +22,7 @@ import (
 	"foliospace-reader/internal/archive"
 	"foliospace-reader/internal/bookmeta"
 	"foliospace-reader/internal/domain"
+	"foliospace-reader/internal/store"
 	_ "golang.org/x/image/webp"
 )
 
@@ -487,6 +488,9 @@ func (s *Service) generateThumbnailJob(ctx context.Context, job domain.Thumbnail
 		if book.Format == "pdf" {
 			return fmt.Errorf("render pdf thumbnail source: %w", err)
 		}
+		if strings.HasPrefix(s.bookThumbnailSourceCacheMarker(book), stripJPEGMarker) {
+			return fmt.Errorf("open strip thumbnail source: %w", err)
+		}
 		return s.writeGenericThumbnailJob(job, book, cachePath, err)
 	}
 	defer imageStream.Body.Close()
@@ -586,7 +590,11 @@ func (s *Service) bookThumbnailCacheKeyWithMarker(book domain.Book, size string,
 		source += "|" + marker
 	}
 	sum := sha256.Sum256([]byte(source))
-	return hex.EncodeToString(sum[:])[:20], nil
+	key := hex.EncodeToString(sum[:])[:20]
+	if strings.HasPrefix(marker, stripJPEGMarker) {
+		key = store.StripThumbnailPrefix + key
+	}
+	return key, nil
 }
 
 func (s *Service) bookThumbnailSourceCacheMarker(book domain.Book) string {
@@ -609,6 +617,9 @@ func (s *Service) bookThumbnailSourceCacheMarker(book domain.Book) string {
 	info, err := s.archiveBookCoverInfo(book)
 	if err != nil || strings.TrimSpace(info.Name) == "" {
 		return ""
+	}
+	if int64(info.JPEGWidth)*int64(info.JPEGHeight) > maxLargeJPEGSourcePixels {
+		return stripJPEGMarker + info.Name
 	}
 	if needsLargeJPEGPreview(info.JPEGWidth, info.JPEGHeight) {
 		return largeJPEGThumbnailMarker + info.Name

@@ -99,6 +99,7 @@ type Book struct {
 	SourceFormat           string    `json:"sourceFormat,omitempty"`
 	PageCount              int       `json:"pageCount"`
 	CoverStatus            string    `json:"coverStatus"`
+	ArtworkSuffix          string    `json:"-"`
 	ThumbnailStatus        string    `json:"thumbnailStatus"`
 	ThumbnailURL           string    `json:"thumbnailUrl,omitempty"`
 	Analyzed               bool      `json:"analyzed"`
